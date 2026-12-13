@@ -1,3 +1,4 @@
+import { isRecord } from "../isRecord.js";
 // `DeltaNode` is a type-only import, so it is erased and creates no runtime
 // cycle with graphDelta.ts, which imports diffNodeAttributes back from here.
 import type { DeltaNode } from "./graphDelta.js";
@@ -55,9 +56,6 @@ function significanceOf(path: string[]): "high" | "normal" {
   return "normal";
 }
 
-const isPlainObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-
 const isScalarArray = (v: unknown): v is unknown[] =>
   Array.isArray(v) && v.every((item) => item === null || typeof item !== "object");
 
@@ -96,7 +94,7 @@ function walk(before: unknown, after: unknown, path: string[], out: AttributeCha
   // equal here. That is what keeps the panel free of phantom changes.
   if (stableStringify(before) === stableStringify(after)) return;
 
-  if (isPlainObject(before) && isPlainObject(after) && path.length < MAX_DEPTH) {
+  if (isRecord(before) && isRecord(after) && path.length < MAX_DEPTH) {
     const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
     for (const key of [...keys].sort()) {
       walk(before[key], after[key], [...path, key], out);
@@ -153,7 +151,7 @@ function imageRepository(ref: string): string {
 function imageRepositories(value: unknown): unknown {
   if (typeof value === "string") return imageRepository(value);
   if (Array.isArray(value)) return value.map(imageRepositories);
-  if (isPlainObject(value)) {
+  if (isRecord(value)) {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, imageRepositories(v)]));
   }
   return value;
@@ -163,7 +161,7 @@ function imageRepositories(value: unknown): unknown {
 function mapAt(value: unknown, path: readonly string[], fn: (v: unknown) => unknown): unknown {
   const [head, ...rest] = path;
   if (head === "*") return Array.isArray(value) ? value.map((v) => mapAt(v, rest, fn)) : value;
-  if (!isPlainObject(value) || !Object.hasOwn(value, head)) return value;
+  if (!isRecord(value) || !Object.hasOwn(value, head)) return value;
   const next = rest.length === 0 ? fn(value[head]) : mapAt(value[head], rest, fn);
   const others = Object.entries(value).filter(([k]) => k !== head);
   return Object.fromEntries(next === undefined ? others : [...others, [head, next]]);

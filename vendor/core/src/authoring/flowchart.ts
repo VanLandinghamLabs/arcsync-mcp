@@ -1,6 +1,6 @@
 import type { Diagnostic, Diagnostics } from "./diagnostics.js";
 import { type MetaValue, parseMeta } from "./meta.js";
-import type { SourceBlock, SourceLine } from "./source.js";
+import { blockName, type SourceBlock, type SourceLine } from "./source.js";
 
 export type Direction = "TB" | "LR";
 
@@ -99,7 +99,7 @@ const KEYWORD = /(subgraph|end|direction|classDef|class|style|linkStyle|click)(?
 const HEADER = /(flowchart|graph)(?=\s|$)/y;
 const DIRECTIVE = /^\s*%%/;
 const HEADER_LINE = /^\s*(?:flowchart|graph)(?:\s|$)/;
-const ID_CHAR = /[\p{L}\p{N}_]/u;
+export const ID_CHAR = /[\p{L}\p{N}_]/u;
 const HEADS = new Set([">", "o", "x"]);
 const START_HEADS = new Set(["<", "o", "x"]);
 
@@ -117,7 +117,7 @@ const defineAll = (target: Record<string, MetaValue>, source: Record<string, Met
   return target;
 };
 
-const stripMarkdown = (label: string) =>
+export const stripMarkdown = (label: string) =>
   label.length >= 2 && label.startsWith("`") && label.endsWith("`") ? label.slice(1, -1) : label;
 
 const unquote = (label: string) => {
@@ -218,7 +218,7 @@ const position = (s: Statement, offset: number) => {
 };
 
 const ABORT = Symbol("abort");
-const parseError = (message: string, offset: number) =>
+export const parseError = (message: string, offset: number) =>
   Object.assign(new Error(message), { offset });
 
 export const parseFlowchart = (
@@ -226,7 +226,7 @@ export const parseFlowchart = (
   diags: Diagnostics,
   budget: EdgeBudget = edgeBudget(),
 ): FlowAst => {
-  const blockName = block.id ?? `block-${block.index + 1}`;
+  const blockId = blockName(block);
   const nodes = new Map<string, FlowNode>();
   const edges: FlowEdge[] = [];
   const classDefs = new Map<string, Style>();
@@ -247,7 +247,7 @@ export const parseFlowchart = (
   let generated = 0;
 
   const report = (level: Diagnostic["level"], message: string, line: number, column: number) =>
-    diags.add({ level, block: blockName, line, column, message });
+    diags.add({ level, block: blockId, line, column, message });
 
   const touch = (id: string, line: number): FlowNode => {
     const top = stack[stack.length - 1]?.id;
@@ -371,7 +371,7 @@ export const parseFlowchart = (
         else if (ch === "{") depth++;
         else if (ch === "}" && --depth === 0) {
           const pos = at(start + 1);
-          const meta = parseMeta(t.slice(start + 1, i + 1), { block: blockName, ...pos }, diags);
+          const meta = parseMeta(t.slice(start + 1, i + 1), { block: blockId, ...pos }, diags);
           if (!meta) throw ABORT;
           p = i + 1;
           return meta;

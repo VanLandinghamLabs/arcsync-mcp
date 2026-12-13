@@ -74,6 +74,15 @@ export function openArrowheadPath(size: number): string {
   return `M ${-h} ${h} L 0 ${-h} L ${h} ${h}`;
 }
 
+/** Where a head is pinned to the edge's end point: its apex, so the tip touches
+ * the node border rather than half the head sitting inside the node. Scaling
+ * (the zoomed-out widening) grows the head back along the line, away from it. */
+export const ARROWHEAD_ANCHOR = { originX: "center", originY: "top" } as const;
+
+/** The filled head's placement. Fabric pads an unstroked shape's box with its
+ * default 1px stroke, which would leave the tip half a pixel short. */
+export const FILLED_ARROWHEAD = { ...ARROWHEAD_ANCHOR, strokeWidth: 0 } as const;
+
 /** The chevron's stroke weight for a given head size — thin enough to read as
  * an outline against the filled triangle it contrasts with. */
 export function openArrowheadWidth(size: number): number {

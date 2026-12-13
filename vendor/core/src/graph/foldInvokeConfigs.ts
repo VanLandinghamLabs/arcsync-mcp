@@ -1,11 +1,13 @@
 import {
   fallbackRailFor,
   namesNode,
+  nodesAfterFold,
   railLabelFor,
   readAttribute,
   readAttributeEntry,
   referenceToken,
 } from "./fallbackRail.js";
+import { pushTo } from "./multimap.js";
 import type { ArchGraph, FallbackRail, ResourceEdge, ResourceNode } from "./types.js";
 import { EdgeType, hasGraphArrays, ResourceType } from "./types.js";
 
@@ -157,9 +159,7 @@ export function foldInvokeConfigs(graph: ArchGraph): ArchGraph {
         ...(viaProperty ? { viaProperty } : {}),
       });
     }
-    const rails = railsByOwner.get(owner.id) ?? [];
-    rails.push(invokeConfigRail(node, failures, successes));
-    railsByOwner.set(owner.id, rails);
+    pushTo(railsByOwner, owner.id, invokeConfigRail(node, failures, successes));
   }
 
   if (folded.size === 0) return graph;
@@ -179,12 +179,7 @@ export function foldInvokeConfigs(graph: ArchGraph): ArchGraph {
 
   return {
     ...graph,
-    nodes: graph.nodes
-      .filter((n) => !folded.has(n.id))
-      .map((n) => {
-        const rails = railsByOwner.get(n.id);
-        return rails ? { ...n, fallbackRails: [...(n.fallbackRails ?? []), ...rails] } : n;
-      }),
+    nodes: nodesAfterFold(graph.nodes, folded, railsByOwner),
     edges: [...surviving, ...minted],
   };
 }

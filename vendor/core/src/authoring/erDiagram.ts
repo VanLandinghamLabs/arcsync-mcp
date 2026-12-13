@@ -1,16 +1,15 @@
-import type {
-  Cardinality,
-  DataEntity,
-  DataField,
-  DataModel,
-  DataRelationship,
-  FieldKey,
+import {
+  type Cardinality,
+  type DataEntity,
+  type DataField,
+  type DataModel,
+  type DataRelationship,
+  type FieldKey,
+  MAX_ENTITIES,
+  MAX_FIELDS,
 } from "../graph/dataModel.js";
 import type { Diagnostics } from "./diagnostics.js";
-import type { SourceBlock } from "./source.js";
-
-export const MAX_ER_ENTITIES = 60;
-export const MAX_ER_FIELDS = 80;
+import { blockName, type SourceBlock } from "./source.js";
 
 const START = /^erDiagram\b/;
 const NAME = String.raw`[A-Za-z_][\w-]*`;
@@ -67,7 +66,7 @@ const unquote = (s: string) => s.trim().replace(/^"(.*)"$/, "$1");
  * and skipped rather than failing the block, matching the other block parsers.
  */
 export function parseErDiagram(block: SourceBlock, diags: Diagnostics): DataModel {
-  const blockId = block.id ?? `block-${block.index + 1}`;
+  const blockId = blockName(block);
   const entities = new Map<string, DataEntity>();
   const relationships: DataRelationship[] = [];
   const aliases = new Map<string, string>();
@@ -82,8 +81,8 @@ export function parseErDiagram(block: SourceBlock, diags: Diagnostics): DataMode
   ): DataEntity | undefined => {
     let e = entities.get(name);
     if (!e) {
-      if (entities.size >= MAX_ER_ENTITIES) {
-        warn(line, `more than ${MAX_ER_ENTITIES} entities; the rest are dropped`);
+      if (entities.size >= MAX_ENTITIES) {
+        warn(line, `more than ${MAX_ENTITIES} entities; the rest are dropped`);
         return undefined;
       }
       e = { name, kind: "ENTITY", fields: [] };
@@ -112,9 +111,9 @@ export function parseErDiagram(block: SourceBlock, diags: Diagnostics): DataMode
         warn(line, `can't read field '${t}'; expected 'type name [PK|FK|UK] ["comment"]'`);
         continue;
       }
-      if (open.fields.length >= MAX_ER_FIELDS) {
+      if (open.fields.length >= MAX_FIELDS) {
         if (!capped.has(open))
-          warn(line, `more than ${MAX_ER_FIELDS} fields on '${open.name}'; the rest are dropped`);
+          warn(line, `more than ${MAX_FIELDS} fields on '${open.name}'; the rest are dropped`);
         capped.add(open);
         continue;
       }

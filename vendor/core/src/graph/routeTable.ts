@@ -1,6 +1,7 @@
 import { resolveContainment } from "./containment.js";
 import { NODE_WIDTH } from "./edgeGeometry.js";
 import { createEdgeIdMinter } from "./edgeIds.js";
+import { addTo, pushTo } from "./multimap.js";
 import { PERMISSION_RESOURCE_TYPES } from "./permissionTypes.js";
 import { API_TYPES, protocolLabelFor, STAGE_RESOURCE_TYPES, stageNameOf } from "./stageTypes.js";
 import type {
@@ -639,26 +640,17 @@ export function collapseRouteTables(graph: ArchGraph): ArchGraph {
   const outBySource = new Map<string, ResourceEdge[]>();
   for (const edge of graph.edges) {
     if (edge.type === EdgeType.CONTAINS) {
-      const list = containsBySource.get(edge.source);
-      if (list) list.push(edge);
-      else containsBySource.set(edge.source, [edge]);
+      pushTo(containsBySource, edge.source, edge);
       continue;
     }
-    const outs = outBySource.get(edge.source);
-    if (outs) outs.push(edge);
-    else outBySource.set(edge.source, [edge]);
+    pushTo(outBySource, edge.source, edge);
   }
 
   const neighbors = new Map<string, Set<string>>();
-  const link = (a: string, b: string) => {
-    const set = neighbors.get(a);
-    if (set) set.add(b);
-    else neighbors.set(a, new Set([b]));
-  };
   for (const edge of graph.edges) {
     if (edge.type === EdgeType.CONTAINS) continue;
-    link(edge.source, edge.target);
-    link(edge.target, edge.source);
+    addTo(neighbors, edge.source, edge.target);
+    addTo(neighbors, edge.target, edge.source);
   }
   const noNeighbors: ReadonlySet<string> = new Set();
   const neighborsOf = (id: string): ReadonlySet<string> => neighbors.get(id) ?? noNeighbors;
@@ -989,9 +981,7 @@ export function groupRoutesByPrefix(rows: RouteTableRow[]): RouteGroup[] {
   const byPrefix = new Map<string, number[]>();
   rows.forEach((row, index) => {
     const prefix = routePrefix(row.path);
-    const list = byPrefix.get(prefix);
-    if (list) list.push(index);
-    else byPrefix.set(prefix, [index]);
+    pushTo(byPrefix, prefix, index);
   });
   return [...byPrefix].map(([prefix, rowIndices]) => ({ prefix, rowIndices }));
 }

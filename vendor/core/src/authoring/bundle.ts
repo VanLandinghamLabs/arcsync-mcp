@@ -18,7 +18,7 @@ import {
 } from "./flowchart.js";
 import { resolveIcon, suggestIcon } from "./icons.js";
 import type { MetaValue } from "./meta.js";
-import { type SourceBlock, splitSource } from "./source.js";
+import { blockName, splitSource } from "./source.js";
 import { parseStateDiagram, type StateAst, stateBudget } from "./stateDiagram.js";
 import { type AslDefinition, stateAstToAsl } from "./stateToAsl.js";
 
@@ -81,8 +81,6 @@ const providerOf = (icon: string): string => {
   const colon = icon.indexOf(":");
   return colon > 0 ? icon.slice(0, colon) : "custom";
 };
-
-const blockName = (block: SourceBlock) => block.id ?? `block-${block.index + 1}`;
 
 interface FlowBlock {
   id: string;

@@ -15,6 +15,10 @@ export interface SourceBlock {
   lines: SourceLine[];
 }
 
+/** The name a diagnostic carries for a block. */
+export const blockName = (block: Pick<SourceBlock, "id" | "index">) =>
+  block.id ?? `block-${block.index + 1}`;
+
 const FENCE_OPEN = /^\s*```+\s*([A-Za-z0-9_-]*)/;
 const FENCE_CLOSE = /^\s*```+\s*$/;
 const FLOW_START = /^(?:flowchart|graph)\b/;
@@ -77,7 +81,7 @@ const describeBlock = (
   if (kind === "unknown") {
     diags.add({
       level: "error",
-      block: id ?? `block-${index + 1}`,
+      block: blockName({ id, index }),
       line: head?.line ?? openLine,
       column: head ? head.text.length - head.text.trimStart().length + 1 : 1,
       message: "a block must start with flowchart, graph, stateDiagram-v2 or erDiagram",

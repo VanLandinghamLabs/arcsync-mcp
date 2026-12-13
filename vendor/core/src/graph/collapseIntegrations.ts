@@ -1,5 +1,6 @@
 import { createEdgeIdMinter } from "./edgeIds.js";
 import { stackMembership } from "./groupByStack.js";
+import { pushTo } from "./multimap.js";
 import type { ArchGraph, ResourceEdge, ResourceNode } from "./types.js";
 import { EdgeType, ResourceType } from "./types.js";
 
@@ -46,18 +47,8 @@ export function collapseIntegrations(graph: ArchGraph): ArchGraph {
   const edgesByTarget = new Map<string, ResourceEdge[]>();
   const edgeBySourceTarget = new Map<string, ResourceEdge>();
   for (const edge of graph.edges) {
-    let bySource = edgesBySource.get(edge.source);
-    if (!bySource) {
-      bySource = [];
-      edgesBySource.set(edge.source, bySource);
-    }
-    bySource.push(edge);
-    let byTarget = edgesByTarget.get(edge.target);
-    if (!byTarget) {
-      byTarget = [];
-      edgesByTarget.set(edge.target, byTarget);
-    }
-    byTarget.push(edge);
+    pushTo(edgesBySource, edge.source, edge);
+    pushTo(edgesByTarget, edge.target, edge);
     const key = `${edge.source}->${edge.target}`;
     if (!edgeBySourceTarget.has(key)) edgeBySourceTarget.set(key, edge);
   }

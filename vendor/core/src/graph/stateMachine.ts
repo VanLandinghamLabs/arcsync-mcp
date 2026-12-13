@@ -1,3 +1,4 @@
+import { asRecord } from "../isRecord.js";
 import { flattenDefinition, flattenEmbeddedRefs, REF_MARKER } from "./aslFlatten.js";
 import { containsReferenceToken } from "./routeTable.js";
 import type { ArchGraph, AslTransitionKind, ResourceNode } from "./types.js";
@@ -109,12 +110,6 @@ export interface StateMachineGraph {
 }
 
 type Resolver = (ref: string) => string | undefined;
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
 
 /** A Task's target lives under `Parameters` (JSONPath) or `Arguments`
  * (JSONata). Checking only one loses every Task link in JSONata machines.

@@ -10,6 +10,9 @@ export interface Rect {
   height: number;
 }
 
+/** The same fields as `Rect`, anchored at the top-left corner, not the centre. */
+export type TopLeftRect = Rect;
+
 export interface CubicSegment {
   p0: Point;
   p1: Point;
@@ -233,7 +236,8 @@ const DEFAULT_DIMS: NodeDims = { width: NODE_WIDTH, height: NODE_HEIGHT };
  * Compute edge waypoints that match Dagre's edge routing algorithm:
  *
  * 1. Compute intermediate waypoints between source and target centers
- *    (mimicking Dagre's dummy node chain at the rank midpoint)
+ *    (mimicking Dagre's dummy node chain), mid-way between the facing borders,
+ *    or at the centres' midpoint when the boxes overlap on both axes
  * 2. Use intersectRect to compute where the edge exits the source border
  *    and enters the target border (Dagre's assignNodeIntersects step)
  * 3. Return [srcBorder, ...midpoints..., tgtBorder] — same structure
@@ -262,15 +266,30 @@ export function dagreStyleEdgePath(
     height: tgtDims.height,
   };
 
-  const midY = (srcCenter.y + tgtCenter.y) / 2;
-  const midX = (srcCenter.x + tgtCenter.x) / 2;
+  // Elbows sit mid-way between the facing borders, on the axis with the wider
+  // gap, so an elbow is never inside either box: an end clipped toward one
+  // inside its own box lands on the far border. Boxes overlapping on both
+  // axes have no gap, so they keep the centre chord.
   const absDx = Math.abs(tgtCenter.x - srcCenter.x);
   const absDy = Math.abs(tgtCenter.y - srcCenter.y);
+  const gapX = absDx - (srcDims.width + tgtDims.width) / 2;
+  const gapY = absDy - (srcDims.height + tgtDims.height) / 2;
+  const apart = gapX >= 0 || gapY >= 0;
+  const band = (c1: number, half1: number, c2: number, half2: number): number => {
+    const dir = c2 >= c1 ? 1 : -1;
+    return (c1 + dir * half1 + c2 - dir * half2) / 2;
+  };
+  const midY = apart
+    ? band(srcCenter.y, srcDims.height / 2, tgtCenter.y, tgtDims.height / 2)
+    : (srcCenter.y + tgtCenter.y) / 2;
+  const midX = apart
+    ? band(srcCenter.x, srcDims.width / 2, tgtCenter.x, tgtDims.width / 2)
+    : (srcCenter.x + tgtCenter.x) / 2;
 
   let intermediates: Point[];
   if (absDy < 1 && absDx < 1) {
     intermediates = [];
-  } else if (absDy >= absDx) {
+  } else if (apart ? gapY >= gapX : absDy >= absDx) {
     intermediates = [
       { x: srcCenter.x, y: midY },
       { x: tgtCenter.x, y: midY },

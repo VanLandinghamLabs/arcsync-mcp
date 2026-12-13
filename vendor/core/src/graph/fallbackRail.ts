@@ -217,6 +217,26 @@ export function fallbackRailFor(
 }
 
 /**
+ * The nodes a fold leaves behind: the folded ones dropped, and each survivor's
+ * new rails APPENDED to whatever it already carries, never replacing it.
+ * `filterGraphForDisplay` stamps a LOGS rail upstream of the folds (see
+ * `collectLogGroupRails`), and overwriting would silently drop it on any node
+ * that also gains a rail here.
+ */
+export function nodesAfterFold(
+  nodes: ResourceNode[],
+  foldedIds: ReadonlySet<string>,
+  railsByParent: ReadonlyMap<string, FallbackRail[]>,
+): ResourceNode[] {
+  return nodes
+    .filter((n) => !foldedIds.has(n.id))
+    .map((n) => {
+      const rails = railsByParent.get(n.id);
+      return rails ? { ...n, fallbackRails: [...(n.fallbackRails ?? []), ...rails] } : n;
+    });
+}
+
+/**
  * Left edge of a rail's NAME, in the group-local space both renderers draw in
  * (x=0 is the node box's centre) — after the `↳` glyph and the type tag.
  *

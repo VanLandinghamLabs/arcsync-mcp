@@ -69,6 +69,12 @@ export interface CommentCreateInput {
 export type StickyColor = "yellow" | "green" | "blue" | "pink";
 export type StickySize = "s" | "m" | "l";
 
+/**
+ * The name erasure writes over an erased person's comments and sticky notes
+ * (legal-build Decision 2: anonymise, keep the text).
+ */
+export const ANONYMOUS_AUTHOR_NAME = "Deleted user";
+
 export interface StickyNote {
   id: string;
   x: number;
@@ -79,6 +85,12 @@ export interface StickyNote {
   /** Set when the sticky is tethered to a node — it then follows the node. */
   nodeId?: string;
   author: string;
+  /**
+   * The creator's presence id (`presenceUserId`), stamped by the server from
+   * the authenticated caller; a value a client sends is ignored. Erasure
+   * matches on it. Stickies written before it existed have none.
+   */
+  authorId?: string;
   createdAt: string;
   updatedAt?: string;
 }
@@ -91,6 +103,42 @@ export interface StickyNote {
 export interface WsResyncFrame {
   type: "resync";
   graphId: string;
+}
+
+/**
+ * Which row a `sync` frame's `version` and `overrides` stand for.
+ *
+ * - `"team"`: the room's team layout row. `version` is that row's counter, 0
+ *   when the room has no live row (`overrides` is then the seed the row would
+ *   start from, or empty). The caller holds the diagram through the room's
+ *   org, or is its outsider with a live grant.
+ * - `"personal"`: `overrides` is the caller's own row. Outside a team room
+ *   `version` is that row's counter, 0 with no row. In a team room whose row
+ *   cannot be seeded it is 0, the absent team row's.
+ * - `"none"`: no row was read. The graph has no CANON yet, or the caller no
+ *   longer holds the diagram through the room's org. `version` is 0 and
+ *   `overrides` empty, and neither says anything about the room's layout.
+ *
+ * Every read behind `"team"` and `"personal"` is strongly consistent, so a
+ * `version` below one the client had seen when it asked means the row was
+ * deleted and started again; below one seen since, only that newer frames
+ * overtook the answer. Under `"none"` it means nothing.
+ */
+export type WsSyncSource = "team" | "personal" | "none";
+
+/**
+ * The reply to a `sync` action: the layout the room edits, to re-baseline on.
+ * `source` is optional for the reader only: the server always sends it, and
+ * one that predates it sends the frame without.
+ */
+export interface WsSyncFrame {
+  type: "sync";
+  /** The stored layout JSON, or the empty skeleton; nothing checks it on the way out. */
+  overrides: Record<string, unknown>;
+  /** The sending instance's broadcast counter for the graph: a hint, not a version. */
+  seq: number;
+  version: number;
+  source?: WsSyncSource;
 }
 
 /**

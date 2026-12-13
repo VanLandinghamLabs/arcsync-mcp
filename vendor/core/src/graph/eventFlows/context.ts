@@ -5,7 +5,9 @@
  * resource type into the per-provider deriver modules beside this one; those
  * modules share nothing with each other except this file and `./refs.js`.
  */
+
 import type { deriveEventNames } from "../filterExpr.js";
+import { addTo } from "../multimap.js";
 import type { ResourceEdge, ResourceNode } from "../types.js";
 import { EdgeType, type ResourceType } from "../types.js";
 
@@ -38,18 +40,10 @@ const NEIGHBOR_EDGE_TYPES = new Set([EdgeType.REFERENCE, EdgeType.IAM, EdgeType.
 /** Undirected adjacency over REFERENCE/IAM/DEPENDENCY edges (CONTAINS, EVENT_FLOW excluded). */
 export function buildNeighborIndex(edges: ResourceEdge[]): Map<string, Set<string>> {
   const index = new Map<string, Set<string>>();
-  const add = (a: string, b: string) => {
-    let set = index.get(a);
-    if (!set) {
-      set = new Set();
-      index.set(a, set);
-    }
-    set.add(b);
-  };
   for (const e of edges) {
     if (!NEIGHBOR_EDGE_TYPES.has(e.type)) continue;
-    add(e.source, e.target);
-    add(e.target, e.source);
+    addTo(index, e.source, e.target);
+    addTo(index, e.target, e.source);
   }
   return index;
 }

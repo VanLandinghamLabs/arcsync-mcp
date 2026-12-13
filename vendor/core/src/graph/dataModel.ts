@@ -1,3 +1,4 @@
+import { isRecord } from "../isRecord.js";
 import type { ResourceNode } from "./types.js";
 
 export type FieldKey = "PK" | "SK" | "FK" | "UK" | "GSI" | "LSI";
@@ -43,14 +44,11 @@ export interface DataModel {
  */
 export const DATA_MODEL_ATTRIBUTE = "DataModel";
 
-const MAX_ENTITIES = 60;
-const MAX_FIELDS = 80;
+export const MAX_ENTITIES = 60;
+export const MAX_FIELDS = 80;
 const MAX_RELATIONSHIPS = MAX_ENTITIES * 4;
 
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-
-const str = (v: unknown): string | undefined =>
+export const str = (v: unknown): string | undefined =>
   typeof v === "string" && v.length > 0 ? v : undefined;
 
 const ENTITY_KINDS: ReadonlySet<string> = new Set(["TABLE", "INDEX", "ENTITY"]);

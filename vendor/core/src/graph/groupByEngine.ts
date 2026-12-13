@@ -1,4 +1,5 @@
 import { createEdgeIdMinter } from "./edgeIds.js";
+import { pushTo } from "./multimap.js";
 import { lookupByType } from "./typeLookup.js";
 import type { ArchGraph, IacEngine, ResourceEdge } from "./types.js";
 import { EdgeType, ResourceType } from "./types.js";
@@ -21,12 +22,7 @@ export function groupByEngine(graph: ArchGraph): ArchGraph {
   const nodeEngine = new Map(graph.nodes.map((n) => [n.id, n.engine]));
   for (const node of graph.nodes) {
     if (!node.engine) continue;
-    let ids = byEngine.get(node.engine);
-    if (!ids) {
-      ids = [];
-      byEngine.set(node.engine, ids);
-    }
-    ids.push(node.id);
+    pushTo(byEngine, node.engine, node.id);
   }
   if (byEngine.size <= 1) return graph;
 

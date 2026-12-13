@@ -1,5 +1,6 @@
 import type { Diagnostic, Diagnostics } from "./diagnostics.js";
-import type { SourceBlock } from "./source.js";
+import { ID_CHAR, parseError, stripMarkdown } from "./flowchart.js";
+import { blockName, type SourceBlock } from "./source.js";
 
 export interface StateDef {
   id: string;
@@ -61,7 +62,6 @@ const END_NOTE = /end +note *$/y;
 const NOTE_SIDE = /(?:left|right) +of(?=\s)/y;
 const AS = /as(?=\s)/y;
 const ACCESSIBILITY = /(accTitle|accDescr) *([:{])/y;
-const ID_CHAR = /[\p{L}\p{N}_]/u;
 
 const newRegion = (): StateRegion => ({ states: new Map(), transitions: [] });
 
@@ -75,18 +75,12 @@ const stripComment = (text: string) => {
   return text;
 };
 
-const stripMarkdown = (label: string) =>
-  label.length >= 2 && label.startsWith("`") && label.endsWith("`") ? label.slice(1, -1) : label;
-
-const parseError = (message: string, offset: number) =>
-  Object.assign(new Error(message), { offset });
-
 export const parseStateDiagram = (
   block: SourceBlock,
   diags: Diagnostics,
   budget: StateBudget = stateBudget(),
 ): StateAst => {
-  const blockName = block.id ?? `block-${block.index + 1}`;
+  const blockId = blockName(block);
   const root = newRegion();
   const all = new Map<string, StateDef>();
   const stack: Frame[] = [];
@@ -97,7 +91,7 @@ export const parseStateDiagram = (
     | undefined;
 
   const report = (level: Diagnostic["level"], message: string, line: number, column: number) =>
-    diags.add({ level, block: blockName, line, column, message });
+    diags.add({ level, block: blockId, line, column, message });
 
   const current = () => stack[stack.length - 1]?.region ?? root;
 

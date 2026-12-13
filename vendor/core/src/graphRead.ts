@@ -7,7 +7,6 @@ import type {
   CanonGraphRead,
   CanonicalFieldsView,
   GraphRead,
-  JobGraphRead,
   SeedGraphRead,
 } from "./apiContract.js";
 
@@ -20,11 +19,6 @@ export function isCanonRead(r: GraphRead | CanonicalFieldsView): r is CanonGraph
  * `repoInfo` a bare JOB# row never has. */
 export function isSeedRead(r: GraphRead): r is SeedGraphRead {
   return !isCanonRead(r) && "repoInfo" in r;
-}
-
-/** The caller's own JOB# row, passed through. */
-export function isJobRead(r: GraphRead): r is JobGraphRead {
-  return !isCanonRead(r) && !isSeedRead(r);
 }
 
 /**

@@ -1,4 +1,5 @@
 import { createEdgeIdMinter } from "./edgeIds.js";
+import { pushTo } from "./multimap.js";
 import type { ArchGraph, IacEngine, ResourceEdge } from "./types.js";
 import { EdgeType, ResourceType } from "./types.js";
 
@@ -108,12 +109,7 @@ export function groupByStack(graph: ArchGraph): ArchGraph {
   const stackOf = stackMembership(graph);
   const stacks = new Map<string, string[]>();
   for (const [nodeId, stackName] of stackOf) {
-    let stack = stacks.get(stackName);
-    if (!stack) {
-      stack = [];
-      stacks.set(stackName, stack);
-    }
-    stack.push(nodeId);
+    pushTo(stacks, stackName, nodeId);
   }
 
   if (stacks.size <= 1) return graph;

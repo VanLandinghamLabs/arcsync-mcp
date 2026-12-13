@@ -8,6 +8,7 @@ import {
   readString,
   referenceToken,
 } from "./fallbackRail.js";
+import { pushTo } from "./multimap.js";
 import { lookupByType } from "./typeLookup.js";
 import type {
   ArchGraph,
@@ -201,14 +202,6 @@ function isParentOf(kind: GlueKind, node: ResourceNode): boolean {
   return type === ResourceType.EC2_NETWORK_ACL ? isNetworkAcl(node) : node.type === type;
 }
 
-/** Whether an edge participates in the "would folding strand anything?" test.
- * Containment is excluded for `foldFallbackNodes`' reason: a join's CONTAINS
- * edge from its stack goes with it, and counting it would block every fold in a
- * multi-stack graph. */
-function isStructural(edge: ResourceEdge): boolean {
-  return edge.type !== EdgeType.CONTAINS;
-}
-
 /** First attribute value under any of `wanted`, with the key AS THE PARSER
  * SPELLED IT — a rail line reads `DestinationCidrBlock 0.0.0.0/0` on a
  * CloudFormation graph and `destination_cidr_block 0.0.0.0/0` on a Terraform
@@ -241,6 +234,23 @@ function railValue(value: unknown, fallbackName?: string): string | undefined {
     return parts.length > 0 ? parts.join(", ") : fallbackName;
   }
   return fallbackName;
+}
+
+/** An attribute under any of `keys` with its value rendered for a rail line,
+ * or `undefined` when it is absent or renders to nothing. */
+function shownAttribute(
+  attributes: Record<string, unknown>,
+  keys: readonly string[],
+  fallbackName?: string,
+): { key: string; shown: string } | undefined {
+  const found = attributeUnder(attributes, keys);
+  const shown = found ? railValue(found.value, fallbackName) : undefined;
+  return found && shown ? { key: found.key, shown } : undefined;
+}
+
+/** `5432`, or `8000-8080` when the range spans more than one port. */
+function portRange(from: string, to: string | undefined): string {
+  return !to || to === from ? from : `${from}-${to}`;
 }
 
 /** Key for one ORDERED endpoint pair.
@@ -352,6 +362,10 @@ export function foldNetworkGlue(graph: ArchGraph, options?: FoldNetworkGlueOptio
   // like the association resource it is the inline form of.
   const naclSubnetEdgeIds = new Set<string>();
   for (const edge of graph.edges) {
+    // Containment never makes a neighbour, so it stays out of the "would
+    // folding strand anything?" test for `foldFallbackNodes`' reason: a join's
+    // CONTAINS edge from its stack goes with it, and counting it would block
+    // every fold in a multi-stack graph.
     if (edge.type === EdgeType.CONTAINS) {
       containerIds.add(edge.source);
       continue;
@@ -366,12 +380,8 @@ export function foldNetworkGlue(graph: ArchGraph, options?: FoldNetworkGlueOptio
     ) {
       naclSubnetEdgeIds.add(edge.id);
     }
-    const from = neighbours.get(edge.source);
-    if (from) from.push({ edge, node: target });
-    else neighbours.set(edge.source, [{ edge, node: target }]);
-    const to = neighbours.get(edge.target);
-    if (to) to.push({ edge, node: source });
-    else neighbours.set(edge.target, [{ edge, node: source }]);
+    pushTo(neighbours, edge.source, { edge, node: target });
+    pushTo(neighbours, edge.target, { edge, node: source });
   }
 
   const folds: Fold[] = [];
@@ -386,7 +396,7 @@ export function foldNetworkGlue(graph: ArchGraph, options?: FoldNetworkGlueOptio
     // orphan its children exactly as `foldFallbackNodes` documents.
     if (containerIds.has(node.id)) continue;
 
-    const structural = (neighbours.get(node.id) ?? []).filter((n) => isStructural(n.edge));
+    const structural = neighbours.get(node.id) ?? [];
     const parent =
       kind === "securityGroupRule"
         ? securityGroupRuleOwner(node, structural)
@@ -452,9 +462,7 @@ export function foldNetworkGlue(graph: ArchGraph, options?: FoldNetworkGlueOptio
     const ofKind = folds.filter((fold) => fold.kind === kind && fold.rail);
     if (kind === "networkAclEntry") ofKind.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
     for (const fold of ofKind) {
-      const rails = railsByParent.get(fold.parent.id);
-      if (rails) rails.push(fold.rail as FallbackRail);
-      else railsByParent.set(fold.parent.id, [fold.rail as FallbackRail]);
+      pushTo(railsByParent, fold.parent.id, fold.rail as FallbackRail);
     }
   }
 
@@ -658,11 +666,8 @@ function routeRail(
 ): FallbackRail {
   const policy: string[] = [];
   if (destination && cidr) policy.push(`${destination.key} ${cidr}`);
-  const targetAttribute = attributeUnder(glue.attributes, ROUTE_TARGET_KEYS);
-  if (targetAttribute) {
-    const value = railValue(targetAttribute.value, target?.name);
-    if (value) policy.push(`${targetAttribute.key} ${value}`);
-  }
+  const targetAttribute = shownAttribute(glue.attributes, ROUTE_TARGET_KEYS, target?.name);
+  if (targetAttribute) policy.push(`${targetAttribute.key} ${targetAttribute.shown}`);
   const name = [cidr, target?.name].filter(Boolean).join(" → ");
   // The join's own name is the last resort — a synthesised logical id, but
   // still the string a viewer greps their template for.
@@ -673,10 +678,8 @@ function routeRail(
 function profileRail(glue: ResourceNode, role: ResourceNode | undefined): FallbackRail {
   const policy: string[] = [];
   for (const key of PROFILE_POLICY_KEYS) {
-    const found = attributeUnder(glue.attributes, [key]);
-    if (!found) continue;
-    const value = railValue(found.value, role?.name);
-    if (value) policy.push(`${found.key} ${value}`);
+    const found = shownAttribute(glue.attributes, [key], role?.name);
+    if (found) policy.push(`${found.key} ${found.shown}`);
   }
   return fallbackRailFor(glue, railLabelFor("instanceprofile"), policy);
 }
@@ -736,7 +739,7 @@ function trafficOf(rule: ResourceNode): string {
   const from = railValue(attributeUnder(rule.attributes, ["fromport"])?.value);
   const to = railValue(attributeUnder(rule.attributes, ["toport"])?.value);
   const allTraffic = protocol === "-1" || protocol?.toLowerCase() === "all";
-  const ports = allTraffic || !from ? undefined : !to || to === from ? from : `${from}-${to}`;
+  const ports = allTraffic || !from ? undefined : portRange(from, to);
   return [allTraffic ? "all" : protocol?.toLowerCase(), ports].filter(Boolean).join(" ");
 }
 
@@ -748,21 +751,19 @@ function securityGroupRuleFold(
   if (other && other.type !== ResourceType.EC2_SECURITY_GROUP) return undefined;
   const egress = isEgressRule(glue);
   const traffic = trafficOf(glue);
-  const cidr = attributeUnder(glue.attributes, SG_CIDR_KEYS);
-  const cidrValue = cidr ? railValue(cidr.value) : undefined;
+  const cidr = shownAttribute(glue.attributes, SG_CIDR_KEYS);
   const peerToken = referenceToken(attributeUnder(glue.attributes, SG_PEER_KEYS)?.value);
   // A group that admits itself reaches no second node, so `other` is empty.
   const self = !other && peerToken !== undefined && namesNode(peerToken, parent);
-  const peer = other?.name ?? (self ? parent.name : cidrValue);
+  const peer = other?.name ?? (self ? parent.name : cidr?.shown);
   const name = [traffic, peer ? `${egress ? "→" : "←"} ${peer}` : undefined]
     .filter(Boolean)
     .join(" ");
   const policy: string[] = [];
-  const description = attributeUnder(glue.attributes, ["description"]);
-  const descriptionValue = description ? railValue(description.value) : undefined;
-  if (description && descriptionValue) policy.push(`${description.key} ${descriptionValue}`);
+  const description = shownAttribute(glue.attributes, ["description"]);
+  if (description) policy.push(`${description.key} ${description.shown}`);
   if (traffic) policy.push(traffic);
-  if (cidr && cidrValue) policy.push(`${cidr.key} ${cidrValue}`);
+  if (cidr) policy.push(`${cidr.key} ${cidr.shown}`);
   const rail = fallbackRailFor(
     glue,
     railLabelFor(egress ? "egress" : "ingress"),
@@ -807,14 +808,12 @@ function listenerFold(
   other: ResourceNode | undefined,
 ): Fold | undefined {
   if (other && !TARGET_GROUP_TYPES.has(other.resourceType ?? "")) return undefined;
-  const protocol = attributeUnder(glue.attributes, ["protocol"]);
-  const port = attributeUnder(glue.attributes, ["port"]);
-  const protocolValue = protocol ? railValue(protocol.value) : undefined;
-  const portValue = port ? railValue(port.value) : undefined;
+  const protocol = shownAttribute(glue.attributes, ["protocol"]);
+  const port = shownAttribute(glue.attributes, ["port"]);
   const policy: string[] = [];
-  if (protocol && protocolValue) policy.push(`${protocol.key} ${protocolValue}`);
-  if (port && portValue) policy.push(`${port.key} ${portValue}`);
-  const detail = [protocolValue, portValue].filter(Boolean).join(" ");
+  if (protocol) policy.push(`${protocol.key} ${protocol.shown}`);
+  if (port) policy.push(`${port.key} ${port.shown}`);
+  const detail = [protocol?.shown, port?.shown].filter(Boolean).join(" ");
   const rail = fallbackRailFor(glue, railLabelFor("listener"), policy, detail || undefined);
   if (!other) return { glue, kind: "listener", parent, rail };
   return {
@@ -900,25 +899,16 @@ function naclEntryRail(
   /** The node a referenced CIDR resolves to, shown in its place. */
   peerName?: string,
 ): { rail: FallbackRail; order: number } {
-  const value = (keys: string[], fallbackName?: string) => {
-    const found = attributeUnder(attributes, keys);
-    const shown = found ? railValue(found.value, fallbackName) : undefined;
-    return found && shown ? { key: found.key, shown } : undefined;
-  };
-  const number = value(["rulenumber", "ruleno"]);
-  const action = value(["ruleaction", "action"]);
-  const cidr = value(NACL_CIDR_KEYS, peerName);
-  const raw = value(["protocol"])?.shown.toLowerCase();
+  const number = shownAttribute(attributes, ["rulenumber", "ruleno"]);
+  const action = shownAttribute(attributes, ["ruleaction", "action"]);
+  const cidr = shownAttribute(attributes, NACL_CIDR_KEYS, peerName);
+  const raw = shownAttribute(attributes, ["protocol"])?.shown.toLowerCase();
   const protocol = raw ? (lookupByType(NACL_PROTOCOLS, raw) ?? raw) : undefined;
   const range = readAttribute(attributes, "portrange") as Record<string, unknown> | undefined;
   const from = railValue(readAttribute(range ?? attributes, range ? "from" : "fromport"));
   const to = railValue(readAttribute(range ?? attributes, range ? "to" : "toport"));
   const ports =
-    (protocol === "tcp" || protocol === "udp") && from
-      ? !to || to === from
-        ? from
-        : `${from}-${to}`
-      : undefined;
+    (protocol === "tcp" || protocol === "udp") && from ? portRange(from, to) : undefined;
   const traffic = [protocol, ports].filter(Boolean).join(" ");
   const name = [
     number && `#${number.shown}`,

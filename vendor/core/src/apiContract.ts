@@ -291,6 +291,10 @@ export interface ThumbnailPreview {
    * canvas-view opens in whichever its fit on this screen picks. Only on a
    * diagram large enough to get a preview. */
   alt?: { light?: string; dark?: string; extent: { width: number; height: number } };
+  /** The images draw the layout this response carries in `overrides`, moved
+   * nodes included, so `extent` is that layout's and not the canonical one's.
+   * Absent on the canonical render, and on a render of an earlier layout. */
+  layout?: true;
 }
 
 /** The CANON fields an invited outsider gets under `canonical`: an allowlist,
@@ -471,6 +475,18 @@ export interface JobGraphRead {
   /** DynamoDB TTL, epoch seconds. */
   ttl?: number;
   status?: JobStatus;
+  /** When `status` last changed. */
+  statusAt?: string;
+  /** When the current run was claimed; a re-parse resets it. */
+  runStartedAt?: string;
+  /** The running stage, and how far through the run it is, 0–100. */
+  phase?: "clone" | "detect" | "build" | "parse" | "layout" | "finalize";
+  pct?: number;
+  /** A cancel was asked for and the worker has not stopped yet. */
+  cancelRequested?: boolean;
+  /** The diagram, and the run on it, this parse will land on, once known. */
+  landsOnGraphId?: string;
+  landsOnRun?: string;
   error?: string;
   errorCode?: string;
   statusDetail?: string;
@@ -688,6 +704,9 @@ export interface GraphSummary {
   thumbnailUrl?: string;
   thumbnailKeys?: Record<string, string>;
   thumbnailUrls?: Record<string, string>;
+  /** Library rows only: the org's render of its layout is under way, so the
+   *  thumbnail given here is about to be replaced. */
+  thumbnailPending?: true;
   isPublic?: boolean;
   nodeCount?: number;
   edgeCount?: number;
@@ -734,6 +753,10 @@ export interface GraphSummary {
   orphan?: boolean;
   /** A "Shared with me" card: the sharing org's name, "" when it is unknown. */
   sharedBy?: string;
+  /** Library rows only: the CANON's owner display name. */
+  displayOwner?: string;
+  /** Library rows only: when the caller last opened the diagram. */
+  lastViewedAt?: string;
 }
 
 /** `GET /graphs`: one cursor page. */

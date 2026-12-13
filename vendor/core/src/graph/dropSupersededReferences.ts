@@ -1,4 +1,5 @@
 import { isFallbackProperty } from "./fallbackRail.js";
+import { addTo } from "./multimap.js";
 import type { ArchGraph, ResourceEdge } from "./types.js";
 import { EdgeType } from "./types.js";
 
@@ -26,9 +27,7 @@ export function dropSupersededReferences(graph: ArchGraph): ArchGraph {
   const accessTargets = new Map<string, Set<string>>();
   for (const edge of graph.edges) {
     if (edge.type !== EdgeType.IAM) continue;
-    const targets = accessTargets.get(edge.source) ?? new Set<string>();
-    targets.add(edge.target);
-    accessTargets.set(edge.source, targets);
+    addTo(accessTargets, edge.source, edge.target);
   }
   if (accessTargets.size === 0) return graph;
   const edges = graph.edges.filter(

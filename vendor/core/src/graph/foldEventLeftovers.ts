@@ -2,10 +2,12 @@ import { railBudgetSubscribers } from "./budgetSubscribers.js";
 import {
   fallbackRailFor,
   namesNode,
+  nodesAfterFold,
   railLabelFor,
   readAttributeEntry,
   referenceToken,
 } from "./fallbackRail.js";
+import { pushTo } from "./multimap.js";
 import { lookupByType } from "./typeLookup.js";
 import type { ArchGraph, FallbackRail, ResourceEdge, ResourceNode } from "./types.js";
 import { EdgeType, hasGraphArrays, ResourceType } from "./types.js";
@@ -133,9 +135,7 @@ function foldSubscriptionsAndTargets(graph: ArchGraph): ArchGraph {
     if (rest.length > (named ? 0 : 1)) continue;
     folded.add(node.id);
     if (candidates.length === 0) {
-      const rails = railsByHub.get(hubId);
-      if (rails) rails.push(leftoverRail(node, kind));
-      else railsByHub.set(hubId, [leftoverRail(node, kind)]);
+      pushTo(railsByHub, hubId, leftoverRail(node, kind));
       continue;
     }
     pending.push({ hub: hubId, consumer: candidates[0].id, node });
@@ -163,12 +163,7 @@ function foldSubscriptionsAndTargets(graph: ArchGraph): ArchGraph {
 
   return {
     ...graph,
-    nodes: graph.nodes
-      .filter((n) => !folded.has(n.id))
-      .map((n) => {
-        const rails = railsByHub.get(n.id);
-        return rails ? { ...n, fallbackRails: [...(n.fallbackRails ?? []), ...rails] } : n;
-      }),
+    nodes: nodesAfterFold(graph.nodes, folded, railsByHub),
     edges: [...survivingEdges, ...minted],
   };
 }

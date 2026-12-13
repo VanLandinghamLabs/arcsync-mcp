@@ -8,6 +8,8 @@
  * Design: docs/superpowers/specs/2026-10-15-cdk-synth-context-design.md
  */
 
+import { isRecord } from "./isRecord.js";
+
 export interface SynthInputs {
   context: Record<string, string>;
   env: Record<string, string>;
@@ -180,9 +182,6 @@ export function isReservedEnvName(name: string): boolean {
 
 export type SynthInputsResult = { ok: true; value: SynthInputs } | { ok: false; error: string };
 
-const isPlainObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-
 /** Why a context key is refused, or null when it is fine. */
 export function contextKeyError(key: string): string | null {
   if (key.length === 0) return "a context key is empty";
@@ -230,7 +229,7 @@ function readMap(
   coerceScalars: boolean,
 ): { ok: true; value: Record<string, string> } | { ok: false; error: string } {
   if (raw === undefined || raw === null) return { ok: true, value: {} };
-  if (!isPlainObject(raw)) return { ok: false, error: `${what} must be an object` };
+  if (!isRecord(raw)) return { ok: false, error: `${what} must be an object` };
   const entries = Object.entries(raw);
   const max = what === "context" ? SYNTH_LIMITS.maxContextEntries : SYNTH_LIMITS.maxEnvEntries;
   if (entries.length > max) return { ok: false, error: `at most ${max} ${what} entries` };
@@ -259,7 +258,7 @@ function sorted(map: Record<string, string>): Record<string, string> {
 }
 
 function parseInputs(raw: unknown, coerceScalars: boolean): SynthInputsResult {
-  if (!isPlainObject(raw)) return { ok: false, error: "synth inputs must be an object" };
+  if (!isRecord(raw)) return { ok: false, error: "synth inputs must be an object" };
   for (const key of Object.keys(raw)) {
     if (key !== "context" && key !== "env") {
       return { ok: false, error: `unknown synth input field "${key}"` };
@@ -298,7 +297,7 @@ export function parseRepoSynthConfig(text: string): SynthInputsResult {
   } catch {
     return { ok: false, error: `${REPO_SYNTH_CONFIG_FILE} is not valid JSON` };
   }
-  if (!isPlainObject(json)) {
+  if (!isRecord(json)) {
     return { ok: false, error: `${REPO_SYNTH_CONFIG_FILE} must hold a JSON object` };
   }
   if (json.synth === undefined) return { ok: true, value: { context: {}, env: {} } };
