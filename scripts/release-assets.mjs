@@ -69,6 +69,7 @@ export const MCPB_TOOLS = [
   ["get_diagram", "Get one diagram as Mermaid or JSON, with a link to the interactive canvas"],
   ["describe_resource", "Describe one resource and every relationship in and out of it"],
   ["get_delta", "Show what a pull request or a re-parse changes in the architecture"],
+  ["describe_diagram", "Store a summary and group names for a parsed diagram"],
   ["list_versions", "List a diagram's saved versions (Pro)"],
   ["start_parse", "Parse a GitHub repository into a new diagram"],
   ["get_parse_status", "Report the progress of a parse started with start_parse"],

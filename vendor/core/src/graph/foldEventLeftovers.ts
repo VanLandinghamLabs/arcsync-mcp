@@ -99,19 +99,30 @@ function foldSubscriptionsAndTargets(graph: ArchGraph): ArchGraph {
   const railsByHub = new Map<string, FallbackRail[]>();
   const pending: Array<{ hub: string; consumer: string; node: ResourceNode }> = [];
 
+  const leftovers: Array<{ node: ResourceNode; kind: LeftoverKind }> = [];
   for (const node of graph.nodes) {
     if (node.type !== ResourceType.UNKNOWN) continue;
     const kind = lookupByType(KIND_BY_RESOURCE_TYPE, node.resourceType);
-    if (!kind || containerIds.has(node.id)) continue;
+    if (kind && !containerIds.has(node.id)) leftovers.push({ node, kind });
+  }
+  if (leftovers.length === 0) return graph;
 
-    const neighbours: ResourceNode[] = [];
-    for (const edge of graph.edges) {
-      if (edge.type === EdgeType.CONTAINS) continue;
-      const otherId =
-        edge.source === node.id ? edge.target : edge.target === node.id ? edge.source : null;
-      const other = otherId === null || otherId === node.id ? undefined : nodeById.get(otherId);
-      if (other && !neighbours.includes(other)) neighbours.push(other);
-    }
+  // One pass over the edges for every leftover, in edge order, rather than one
+  // pass per leftover: a template with a subscription per queue is otherwise
+  // subscriptions x edges.
+  const neighboursOf = new Map(leftovers.map(({ node }) => [node.id, new Set<ResourceNode>()]));
+  const meet = (id: string, otherId: string) => {
+    const other = otherId === id ? undefined : nodeById.get(otherId);
+    if (other) neighboursOf.get(id)?.add(other);
+  };
+  for (const edge of graph.edges) {
+    if (edge.type === EdgeType.CONTAINS) continue;
+    meet(edge.source, edge.target);
+    meet(edge.target, edge.source);
+  }
+
+  for (const { node, kind } of leftovers) {
+    const neighbours = [...(neighboursOf.get(node.id) as Set<ResourceNode>)];
     let hub: ResourceNode | undefined;
     for (const type of HUB_TYPES[kind]) {
       hub = neighbours.find((n) => n.type === type);

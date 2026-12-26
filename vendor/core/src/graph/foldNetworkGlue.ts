@@ -22,42 +22,28 @@ import { EdgeType, ResourceType } from "./types.js";
 /**
  * Folds a networking "join" resource into the node that owns it.
  *
- * A VPC template built by hand or by CDK emits roughly nine of these per
- * NAT-instance VPC — `SubnetRouteTableAssociation`, `Route`,
- * `VPCGatewayAttachment`, `InstanceProfile`. None of them is a thing anyone
- * deploys FOR itself: each exists to state a relationship between two resources
- * that are already on the diagram. Drawn as nodes they cost a card plus two
- * edges to say what one labelled edge says, and they push the resources that
- * matter apart to make room.
+ * A hand-written or CDK VPC template has about nine of these per VPC, and each only states
+ * a relationship between two resources already on the diagram. The pass removes the join
+ * and draws that relationship:
  *
- * So the pass removes the join and draws the relationship it encoded:
+ * a subnet's route-table association becomes a `Subnet -> RouteTable` edge, `routes via`;
  *
- * - a subnet's route-table association becomes a `Subnet -> RouteTable` edge
- *   verbed `routes via`;
- * - a route becomes a `ROUTE` rail on its table plus a `RouteTable -> target`
- *   edge verbed `routes 0.0.0.0/0`;
- * - a gateway attachment becomes a `VPC -> gateway` edge verbed `attaches`;
- * - an instance profile becomes a `PROFILE` rail on its instance.
+ * a route becomes a `ROUTE` rail on its table plus a `RouteTable -> target` edge, `routes
+ * 0.0.0.0/0`;
  *
- * Display-time only, exactly like `foldFallbackNodes` and `collapseRouteTables`:
- * it never writes the canonical stored graph, and the marker it leaves on an
- * edge (`viaFold`) is unpersisted.
+ * a gateway attachment becomes a `VPC -> gateway` edge, `attaches`;
  *
- * WHAT IT KEYS ON, and why that is not `attributes`. `foldFallbackNodes` reads
- * the parent's attribute bag because a dead-letter queue is named INSIDE a
- * `redrive_policy` blob that no parser turns into an edge. A join resource is
- * the opposite shape: its whole content is references (`RouteTableId`,
- * `SubnetId`, `VpcId`, `GatewayId`), and every parser already turns each of
- * those into a real reference EDGE. Reading the edges therefore covers strictly
- * more graphs than reading attributes would — the two plan formats that resolve
- * a reference to an ARN before `attributes` is built, and any graph whose
- * attribute bags were stripped (every `__layout_qa__` fixture, an anonymised
- * export) included. `attributes` is still read, for the CIDR and the lines a
- * rail expands to, but never to decide the fold.
+ * an instance profile becomes a `PROFILE` rail on its instance.
  *
- * Which end of the join is the PARENT is decided by resource type — an
- * association is adjacent to exactly one route table and one subnet — so the
- * pass never has to guess from attribute key order.
+ * Display-time only: it never writes the stored graph, and the `viaFold` marker it leaves
+ * on an edge is not persisted.
+ *
+ * It keys on reference edges, not `attributes`. A join's whole content is references, which
+ * every parser already turns into edges, so this also covers plan formats and graphs whose
+ * attributes were stripped. `attributes` supplies only the CIDR and the lines a rail
+ * expands to.
+ *
+ * The parent is decided by resource type, never by attribute order.
  */
 
 /** Route target properties, in the precedence order a route resolves them.
@@ -85,9 +71,8 @@ const ROUTE_DESTINATION_KEYS: readonly string[] = [
 const PROFILE_POLICY_KEYS: readonly string[] = ["roles", "path"];
 
 /**
- * The four join types, and which treatment each gets. `instanceProfile` is the
- * one that is not a `NetworkGlueKind`: it mints no edge, so nothing ever
- * carries a `viaFold` marker for it.
+ * The join types, and which treatment each gets. `instanceProfile` and `networkAclEntry`
+ * are not `NetworkGlueKind`s: they fold to a rail and mint no edge.
  */
 type GlueKind = NetworkGlueKind | "instanceProfile" | "networkAclEntry";
 
@@ -99,19 +84,12 @@ const GLUE_KIND_BY_TYPE: Partial<Record<ResourceType, GlueKind>> = {
 };
 
 /**
- * The same four joins, keyed off the RAW provider type string.
+ * The same joins keyed on the raw provider type string. Graphs stored before these types
+ * were classified carry `ResourceType.UNKNOWN`, so this makes the fold work on them without
+ * a re-parse.
  *
- * Every one of these mapped to `ResourceType.UNKNOWN` until this change, and
- * `type` is what a stored graph persists — so on the tens of thousands of
- * graphs already in the table, and on every `__layout_qa__` fixture, the enum
- * above matches nothing. Reading the raw string as well is what makes the fold
- * fire on those retroactively instead of waiting for a re-parse, which is the
- * same trade `foldFallbackNodes` makes when it prefers an attribute walk over
- * its own parse-time `viaProperty` tag, and the same reason `displayFilter`
- * keys plumbing off `resourceType` rather than off the enum.
- *
- * Consulted only when `type` is `UNKNOWN`: a re-parsed graph is classified, and
- * a node the classifier gave a real type to must be trusted over a string match.
+ * Consulted only when `type` is `UNKNOWN`: a node the classifier gave a real type must be
+ * trusted over a string match.
  */
 const GLUE_KIND_BY_RESOURCE_TYPE: Readonly<Record<string, GlueKind>> = {
   "AWS::EC2::SubnetRouteTableAssociation": "routeTableAssociation",
@@ -169,13 +147,8 @@ function isNetworkAcl(node: ResourceNode): boolean {
 /**
  * Which join `node` is, or `undefined` when it is not one.
  *
- * BOTH lookups are own-property guarded, including the one keyed on the enum.
- * `type` is a plain string on a rehydrated graph — it is cast, never validated
- * — so a stored node typed `constructor` or `toString` reads a prototype member
- * back, which is truthy and would be treated as a join whose parent type is
- * `undefined`, matching any type-less neighbour. Same class as the
- * prototype-pollution write closed in #1111, and why both go through
- * `lookupByType`.
+ * Both lookups are own-property guarded: `type` is an unvalidated string on a stored graph,
+ * so a node typed `constructor` would read a prototype member back (#1111).
  */
 function glueKindOf(node: ResourceNode): GlueKind | undefined {
   const byType = lookupByType(GLUE_KIND_BY_TYPE, node.type);
@@ -218,13 +191,9 @@ function attributeUnder(
 }
 
 /**
- * An attribute value rendered for a rail line.
- *
- * A reference arrives as `{ Ref: "PublicRouteTable" }` (CloudFormation),
- * `${aws_internet_gateway.igw.id}` (Terraform) or an unknown-output sentinel (a
- * plan). Printing the raw JSON of any of those is worse than printing nothing,
- * so a non-scalar is reported through `fallbackName` — the resolved node's own
- * name, which the edge already established — and dropped when there is none.
+ * An attribute value rendered for a rail line. A reference (`{ Ref: … }`, `${…}`, an
+ * unknown-output sentinel) is reported through `fallbackName`, the resolved node's own
+ * name, and dropped when there is none.
  */
 function railValue(value: unknown, fallbackName?: string): string | undefined {
   if (typeof value === "string") return value.startsWith("${") ? fallbackName : value;
@@ -253,15 +222,11 @@ function portRange(from: string, to: string | undefined): string {
   return !to || to === from ? from : `${from}-${to}`;
 }
 
-/** Key for one ORDERED endpoint pair.
- *
- * Node ids come from IaC logical ids and resource addresses, which can contain
- * almost anything, so the separator is a character that cannot appear in one.
- * Built with `String.fromCharCode` rather than typed as a literal for the
- * reason `foldFallbackNodes`' `PATH_SEP` is: a raw NUL byte in a source file
- * survives every editor and review tool that renders it as nothing, and this
- * module shipped three of them before a test that split on the separator
- * noticed. */
+/**
+ * Key for one ordered endpoint pair. Node ids can contain almost anything, so the separator
+ * is NUL, built with `String.fromCharCode` because a raw NUL byte in source is invisible in
+ * editors and reviews.
+ */
 const PAIR_SEP = String.fromCharCode(0);
 
 function orderedPairKey(source: string, target: string): string {
@@ -283,18 +248,9 @@ interface MergedEdge {
 }
 
 /**
- * Destinations a merged label spells out before it starts counting.
- *
- * A dual-stack table is the common case at 2, and 3 covers one sending a couple
- * of named prefixes through a single NAT. Past that the label stops being a
- * label: a transit-gateway table with twenty CIDRs to one attachment would
- * compose a caption longer than the diagram is wide, and an unreadable caption
- * on the edge this pass exists to make readable is worse than the parallel
- * lines it replaced.
- *
- * The overflow reads `+N more`, the idiom the card footer already uses for its
- * property overflow, and every destination is still spelled out in full on the
- * table's own `ROUTE` rails.
+ * Destinations a merged label spells out before it starts counting. A dual-stack table
+ * needs 2. Past 3 the caption can be wider than the diagram, so the rest read `+N more`,
+ * and the table's `ROUTE` rails still list every one.
  */
 const MERGED_DETAIL_LIMIT = 3;
 
@@ -323,10 +279,9 @@ export interface FoldNetworkGlueOptions {
   unfoldedParents?: ReadonlySet<string>;
   /**
    * Ids that must neither gain a rail nor gain a minted edge. Both callers pass
-   * `routeTargetIds`, for `foldFallbackNodes`' reason plus one of this pass's
-   * own: a chip qualified as a chip by having exactly ONE inbound source, so an
-   * edge minted into one would silently disqualify it after the caller had
-   * already committed to placing it.
+   * `routeTargetIds`: a chip has no strip for a rail, and it qualified by having exactly
+   * one inbound source, so a new edge would disqualify it after the caller committed to
+   * placing it.
    */
   skipParents?: ReadonlySet<string>;
 }
@@ -339,15 +294,12 @@ interface Fold {
   rail?: FallbackRail;
   /** A NACL entry's place in its table; see `naclEntryRail`. */
   order?: number;
-  /** The edge to mint. Absent when the relationship is drawn as a rail only.
+  /**
+   * The edge to mint. Absent when the relationship is drawn as a rail only.
    *
-   * `verb` is the bare relationship and `detail` the part that varies per join
-   * — a route's destination. They are kept apart rather than composed here
-   * because SEVERAL joins can resolve to the same ordered pair (a dual-stack
-   * route table reaches its gateway twice; so does one that sends three CIDRs
-   * through one NAT), and the pair gets ONE edge whose label carries every
-   * destination. Composing at this point would leave the merge no way to say
-   * `routes 0.0.0.0/0, ::/0` without re-parsing its own output. */
+   * `verb` and `detail` (a route's destination) stay apart because several joins can
+   * resolve to one ordered pair, which gets one edge whose label lists every destination.
+   */
   mint?: { source: string; target: string; verb: string; detail?: string; via: NetworkGlueKind };
 }
 
@@ -485,19 +437,11 @@ export function foldNetworkGlue(graph: ArchGraph, options?: FoldNetworkGlueOptio
     existingByPair.set(orderedPairKey(edge.source, edge.target), edge);
   }
 
-  // ONE edge per ordered pair, however many joins resolved to it. A route table
-  // reaches its gateway once per route — twice on a dual-stack table, three
-  // times when three CIDRs share a NAT — and each of those is a line between
-  // the same two boxes saying the same thing about a different destination.
-  // Drawn as N parallel edges they read as N relationships; merged, the label
-  // carries every destination, and the ROUTE rails still carry the rest.
+  // One edge per ordered pair, however many joins resolved to it: a dual-stack route table
+  // reaches its gateway twice, and parallel edges would read as separate relationships.
   //
-  // The merge has to happen BEFORE the authored-edge branch rather than inside
-  // it, or the rule applies to whichever kind of edge the graph happens to
-  // contain. That was the first version's bug, in both directions: with an
-  // authored `DependsOn` between the pair, every fold overwrote the last one's
-  // label and N-1 destinations vanished silently; without one, the same input
-  // drew N parallel lines.
+  // The merge has to happen before the authored-edge branch, or with an authored
+  // `DependsOn` between the pair each fold would overwrite the last one's label.
   const merged = new Map<string, MergedEdge>();
   for (const fold of folds) {
     if (!fold.mint) continue;
@@ -619,12 +563,9 @@ function resolveFold(
   }
 
   if (kind === "instanceProfile") {
-    // The only reference a profile is allowed to carry besides its instance is
-    // the role it wraps, which the rail then reports. `filterGraphForDisplay`
-    // hides IAM roles, so on the display path there is usually nothing here at
-    // all — the check is what keeps the fold correct on an UNFILTERED graph
-    // (the account export, a browser spec that sets `.graph` directly), where
-    // absorbing some other reference would delete a relationship.
+    // The only other reference a profile may carry is the role it wraps, which the rail
+    // reports. The display path has already hidden IAM roles, so this check matters on an
+    // unfiltered graph, where absorbing another reference would delete a relationship.
     if (other && other.type !== ResourceType.IAM_ROLE) return undefined;
     return { glue, kind, parent, rail: profileRail(glue, other) };
   }
@@ -885,12 +826,10 @@ const NACL_PROTOCOLS: Readonly<Record<string, string>> = {
 };
 
 /**
- * One NACL entry as a rail reading `#105 allow tcp 443 → 0.0.0.0/0`: the SG
- * rule's `traffic arrow peer` row, led by the rule number and action that make
- * a NACL ordered and stateless. `order` sorts ingress before egress and each by
- * rule number; an unnumbered entry goes last, where AWS keeps its `*` rule.
- * Reads a CloudFormation/aws-native entry, a Terraform or Pulumi rule resource,
- * and an inline `ingress`/`egress` block alike.
+ * One NACL entry as a rail reading `#105 allow tcp 443 → 0.0.0.0/0`. `order` sorts ingress
+ * before egress and each by rule number; an unnumbered entry goes last, where AWS keeps its
+ * `*` rule. Reads a CloudFormation entry, a Terraform or Pulumi rule resource, and an
+ * inline `ingress`/`egress` block.
  */
 function naclEntryRail(
   entry: Pick<ResourceNode, "id" | "name">,

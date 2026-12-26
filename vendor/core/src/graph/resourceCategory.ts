@@ -54,7 +54,7 @@ export const CATEGORY_BY_TYPE: Partial<Record<ResourceType, ResourceCategory>> =
   [ResourceType.APIGW_REST_METHOD]: "networking",
   [ResourceType.APIGW_REST_INTEGRATION]: "networking",
 
-  // Compute (blue)
+  // Compute (sky)
   [ResourceType.LAMBDA_FUNCTION]: "compute",
   [ResourceType.ECS_SERVICE]: "compute",
   [ResourceType.ECS_CLUSTER]: "compute",
@@ -88,7 +88,7 @@ export const CATEGORY_BY_TYPE: Partial<Record<ResourceType, ResourceCategory>> =
   [ResourceType.KMS_KEY]: "security",
   [ResourceType.SECRETSMANAGER_SECRET]: "security",
 
-  // Messaging (amber)
+  // Messaging (yellow)
   [ResourceType.SQS_QUEUE]: "messaging",
 
   // Events (pink)
@@ -100,7 +100,7 @@ export const CATEGORY_BY_TYPE: Partial<Record<ResourceType, ResourceCategory>> =
   [ResourceType.MSK_CLUSTER]: "events",
   [ResourceType.EVENT_TYPE]: "events",
 
-  // DevOps (slate)
+  // DevOps (stone)
   [ResourceType.CLOUDFORMATION_STACK]: "infra",
   [ResourceType.ECR_REPOSITORY]: "infra",
   [ResourceType.CODEPIPELINE_PIPELINE]: "infra",
@@ -131,7 +131,7 @@ export const CATEGORY_BY_TYPE: Partial<Record<ResourceType, ResourceCategory>> =
   [ResourceType.BACKUP_PLAN]: "storage",
   [ResourceType.BACKUP_VAULT]: "storage",
 
-  // GCP Compute (blue)
+  // GCP Compute (sky)
   [ResourceType.GCP_COMPUTE_INSTANCE]: "compute",
   [ResourceType.GCP_CONTAINER_CLUSTER]: "compute",
   [ResourceType.GCP_CLOUD_RUN_SERVICE]: "compute",
@@ -171,7 +171,7 @@ export const CATEGORY_BY_TYPE: Partial<Record<ResourceType, ResourceCategory>> =
   [ResourceType.GCP_CLOUD_BUILD_TRIGGER]: "infra",
   [ResourceType.GCP_LOGGING_SINK]: "infra",
 
-  // GCP Messaging (amber)
+  // GCP Messaging (yellow)
   [ResourceType.GCP_PUBSUB_TOPIC]: "messaging",
   [ResourceType.GCP_PUBSUB_SUBSCRIPTION]: "messaging",
   [ResourceType.GCP_EVENTARC_TRIGGER]: "messaging",
@@ -185,7 +185,7 @@ export const CATEGORY_BY_TYPE: Partial<Record<ResourceType, ResourceCategory>> =
   [ResourceType.GCP_KMS_KEY]: "security",
   [ResourceType.GCP_SECRET_MANAGER_SECRET]: "security",
 
-  // Azure Compute (blue)
+  // Azure Compute (sky)
   [ResourceType.AZURE_VIRTUAL_MACHINE]: "compute",
   [ResourceType.AZURE_LINUX_VM]: "compute",
   [ResourceType.AZURE_WINDOWS_VM]: "compute",
@@ -229,7 +229,7 @@ export const CATEGORY_BY_TYPE: Partial<Record<ResourceType, ResourceCategory>> =
   [ResourceType.AZURE_ROLE_ASSIGNMENT]: "security",
   [ResourceType.AZURE_USER_IDENTITY]: "security",
 
-  // Azure Messaging (amber / events)
+  // Azure Messaging (yellow / events)
   [ResourceType.AZURE_SERVICEBUS_NAMESPACE]: "messaging",
   [ResourceType.AZURE_SERVICEBUS_QUEUE]: "messaging",
   [ResourceType.AZURE_SERVICEBUS_TOPIC]: "events",
@@ -237,13 +237,13 @@ export const CATEGORY_BY_TYPE: Partial<Record<ResourceType, ResourceCategory>> =
   [ResourceType.AZURE_EVENTHUB_NAMESPACE]: "events",
   [ResourceType.AZURE_EVENTGRID_SYSTEM_TOPIC]: "events",
 
-  // Azure Monitoring (slate)
+  // Azure Monitoring (stone)
   [ResourceType.AZURE_LOG_ANALYTICS_WORKSPACE]: "infra",
   [ResourceType.AZURE_APPLICATION_INSIGHTS]: "infra",
   [ResourceType.AZURE_MONITOR_ACTION_GROUP]: "infra",
   [ResourceType.AZURE_MONITOR_ALERT]: "infra",
 
-  // Azure Grouping (slate)
+  // Azure Grouping (stone)
   [ResourceType.AZURE_RESOURCE_GROUP]: "infra",
   [ResourceType.AZURE_DEPLOYMENT]: "infra",
 };

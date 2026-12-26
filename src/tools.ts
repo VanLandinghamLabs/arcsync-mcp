@@ -1,4 +1,5 @@
 import type { GraphRead, GraphReadView } from "@auto-arch-diagram/core/apiContract";
+import { BRIEFING_LIMITS } from "@auto-arch-diagram/core/briefing";
 import type { DeltaEnvelope } from "@auto-arch-diagram/core/graphDelta";
 import { canonicalFieldsOf } from "@auto-arch-diagram/core/graphRead";
 import { renderMermaid } from "@auto-arch-diagram/core/mermaid";
@@ -167,9 +168,13 @@ const getDiagram = defineTool({
     }
     if (format === "json") {
       return boundedJson(
-        { ...header, ...graphAsJson(graph) },
+        {
+          ...header,
+          ...(top.briefing ? { briefing: top.briefing } : {}),
+          ...graphAsJson(graph),
+        },
         canvasUrl(appUrl, diagramId),
-        ["resources", "relationships"],
+        ["resources", "relationships", "briefing.groups"],
         " Call describe_resource for one resource.",
       );
     }
@@ -191,6 +196,57 @@ const getDiagram = defineTool({
       clipped,
       "```",
     ].join("\n");
+  },
+});
+
+const nodeIds = z
+  .array(z.string().min(1))
+  .min(1)
+  .describe("Resource ids, exactly as get_diagram returns them.");
+
+const describeDiagram = defineTool({
+  name: "describe_diagram",
+  title: "Write a diagram's summary and group names",
+  description:
+    'Store a short summary of a parsed diagram, and names for its groups of resources, for everyone in the workspace to see on the canvas. Call get_diagram with `format: "json"` first and use only the resource ids it returns: each sentence and each group must point at the resources it is about, and one id the parse does not have refuses the whole call. Say only what the resources and relationships show. This replaces the summary and names stored before; an empty `summary` and `groups` remove them.',
+  inputSchema: {
+    graphId: graphId.describe("The diagram's graphId, as get_diagram returns it."),
+    summary: z
+      .array(
+        z.object({
+          text: z
+            .string()
+            .min(1)
+            .max(BRIEFING_LIMITS.statementChars)
+            .describe("One plain sentence, about what the system does."),
+          nodeIds: nodeIds.max(BRIEFING_LIMITS.statementNodes),
+        }),
+      )
+      .max(BRIEFING_LIMITS.statements)
+      .describe("The summary, one sentence per entry, in reading order."),
+    groups: z
+      .array(
+        z.object({
+          name: z
+            .string()
+            .min(1)
+            .max(BRIEFING_LIMITS.groupNameChars)
+            .describe("What the group does for the system, such as `Diagram parsing`."),
+          nodeIds,
+        }),
+      )
+      .max(BRIEFING_LIMITS.groups)
+      .describe(
+        "Names for sets of resources, each resource in one group at most. They are drawn inside the stacks of a diagram large enough to open as an overview; resources you leave out keep ArcSync's own grouping.",
+      ),
+  },
+  readOnly: false,
+  async run({ api, appUrl }, { graphId: id, summary, groups }) {
+    const { status } = await api.put<{ status: string }>(`/graphs/${enc(id)}/briefing`, {
+      summary,
+      groups,
+    });
+    return `${status === "removed" ? "Removed the summary and group names." : "Stored the summary and group names."} Canvas: ${canvasUrl(appUrl, id)}`;
   },
 });
 
@@ -438,4 +494,5 @@ export const TOOLS = [
   getDelta,
   startParse,
   getParseStatus,
+  describeDiagram,
 ] as const;

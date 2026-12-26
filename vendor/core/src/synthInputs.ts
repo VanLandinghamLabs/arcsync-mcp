@@ -4,8 +4,6 @@
  * added under everything the sandbox sets itself. Backend admission, the
  * sandbox router, the builder broker and the SPA's form all validate with
  * this module, so the limits are stated once.
- *
- * Design: docs/superpowers/specs/2026-10-15-cdk-synth-context-design.md
  */
 
 import { isRecord } from "./isRecord.js";

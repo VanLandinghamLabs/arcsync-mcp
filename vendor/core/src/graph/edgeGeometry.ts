@@ -33,59 +33,6 @@ export const NODE_WIDTH = 288;
 export const NODE_HEIGHT = 79;
 export const ARROW_SIZE = 10;
 
-const TENSION = 1 / 6;
-
-export function catmullRomToBezier(points: Point[]): CubicSegment[] {
-  if (points.length < 2) return [];
-
-  if (points.length === 2) {
-    const [p0, p3] = points;
-    return [
-      {
-        p0,
-        p1: { x: p0.x + (p3.x - p0.x) / 3, y: p0.y + (p3.y - p0.y) / 3 },
-        p2: { x: p0.x + (2 * (p3.x - p0.x)) / 3, y: p0.y + (2 * (p3.y - p0.y)) / 3 },
-        p3,
-      },
-    ];
-  }
-
-  const segments: CubicSegment[] = [];
-  for (let i = 0; i < points.length - 1; i++) {
-    const p0 = points[Math.max(0, i - 1)];
-    const p1 = points[i];
-    const p2 = points[i + 1];
-    const p3 = points[Math.min(points.length - 1, i + 2)];
-
-    segments.push({
-      p0: p1,
-      p1: {
-        x: p1.x + (p2.x - p0.x) * TENSION,
-        y: p1.y + (p2.y - p0.y) * TENSION,
-      },
-      p2: {
-        x: p2.x - (p3.x - p1.x) * TENSION,
-        y: p2.y - (p3.y - p1.y) * TENSION,
-      },
-      p3: p2,
-    });
-  }
-  return segments;
-}
-
-export function pointsToCubicPath(points: Point[]): string {
-  if (points.length < 2) return "";
-  if (points.length === 2) {
-    return `M ${points[0].x} ${points[0].y} L ${points[1].x} ${points[1].y}`;
-  }
-  const segments = catmullRomToBezier(points);
-  let d = `M ${segments[0].p0.x} ${segments[0].p0.y}`;
-  for (const seg of segments) {
-    d += ` C ${seg.p1.x} ${seg.p1.y} ${seg.p2.x} ${seg.p2.y} ${seg.p3.x} ${seg.p3.y}`;
-  }
-  return d;
-}
-
 /**
  * The cubic segments a basis spline is drawn from. `pointsToBasisCommands`
  * emits exactly these; sampling them is the only way to measure the curve
@@ -163,8 +110,7 @@ export type BasisPathCommand =
  * `curveBasis` — the curve mermaid.js uses for flowchart edges (its default
  * `flowchart.curve: "basis"`).
  *
- * Unlike `pointsToCubicPath` (Catmull-Rom, which passes through every point),
- * a basis spline only *approaches* the interior points; it interpolates just
+ * A basis spline only *approaches* the interior points; it interpolates just
  * the first and last. The rendered curve type therefore emerges from the point
  * count, exactly as in mermaid: 2 points → a straight `L`; 3+ → a chain of
  * cubic `C` segments. No geometry special-casing is required.
@@ -188,13 +134,6 @@ export function pointsToBasisCommands(points: Point[]): BasisPathCommand[] {
     );
   }
   return commands;
-}
-
-/** `pointsToBasisCommands` as an SVG path string. */
-export function pointsToBasisPath(points: Point[]): string {
-  return pointsToBasisCommands(points)
-    .map((command) => command.join(" "))
-    .join(" ");
 }
 
 /**
@@ -225,12 +164,24 @@ export function intersectRect(rect: Rect, point: Point): Point {
   return { x: rect.x + sx, y: rect.y + sy };
 }
 
+/** Dashes of the line tying a container to the box of a far-placed member. */
+export const OUTPOST_DASH = [10, 8];
+
+/** The straight line between two boxes' borders, along their centres. */
+export function borderLink(a: TopLeftRect, b: TopLeftRect): [Point, Point] {
+  const centred = (r: TopLeftRect): Rect => ({
+    ...r,
+    x: r.x + r.width / 2,
+    y: r.y + r.height / 2,
+  });
+  const [from, to] = [centred(a), centred(b)];
+  return [intersectRect(from, to), intersectRect(to, from)];
+}
+
 export interface NodeDims {
   width: number;
   height: number;
 }
-
-const DEFAULT_DIMS: NodeDims = { width: NODE_WIDTH, height: NODE_HEIGHT };
 
 /**
  * Compute edge waypoints that match Dagre's edge routing algorithm:
@@ -244,15 +195,14 @@ const DEFAULT_DIMS: NodeDims = { width: NODE_WIDTH, height: NODE_HEIGHT };
  *    as Dagre's edge.points output
  *
  * `srcDims`/`tgtDims` are per-endpoint so variable-height nodes anchor their
- * borders correctly. Defaults to the legacy fixed `NODE_WIDTH × NODE_HEIGHT`
- * for callers that don't know per-node sizes (e.g. unit tests).
+ * borders correctly.
  */
 export function dagreStyleEdgePath(
   srcCenter: Point,
   tgtCenter: Point,
-  srcDims: NodeDims = DEFAULT_DIMS,
-  tgtDims: NodeDims = DEFAULT_DIMS,
-): { path: string; waypoints: Point[] } {
+  srcDims: NodeDims,
+  tgtDims: NodeDims,
+): { waypoints: Point[] } {
   const srcRect: Rect = {
     x: srcCenter.x,
     y: srcCenter.y,
@@ -308,10 +258,7 @@ export function dagreStyleEdgePath(
   const srcBorder = intersectRect(srcRect, firstWaypoint);
   const tgtBorder = intersectRect(tgtRect, lastWaypoint);
 
-  const waypoints = [srcBorder, ...intermediates, tgtBorder];
-  const path = pointsToCubicPath(waypoints);
-
-  return { path, waypoints };
+  return { waypoints: [srcBorder, ...intermediates, tgtBorder] };
 }
 
 const BORDER_SLOP = 2;
@@ -345,8 +292,8 @@ export function resolveEdgeWaypoints(
   routedPoints: Point[] | undefined,
   srcCenter: Point,
   tgtCenter: Point,
-  srcDims: NodeDims = DEFAULT_DIMS,
-  tgtDims: NodeDims = DEFAULT_DIMS,
+  srcDims: NodeDims,
+  tgtDims: NodeDims,
 ): Point[] {
   if (routedPoints && routedPoints.length >= 2) {
     const first = routedPoints[0];

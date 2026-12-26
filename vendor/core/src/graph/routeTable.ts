@@ -33,14 +33,12 @@ export const ROUTE_TABLE_ICON_SIZE = 28;
 export const ROUTE_TABLE_HEADER_INSET = 14;
 export const ROUTE_TABLE_ICON_GAP = 10;
 
-/** Fixed slot the right-anchored group count is laid out in. The count is still
- * DRAWN measured and right-anchored at the header inset; this is the width the
- * name's truncation budget reserves for it. Fixed rather than measured because
- * `toggleAllBox` positions the expand-all caret immediately left of this slot
- * and lives in core, which has no font metrics — a caret placed relative to a
- * measured count could not be hit-tested here. 76px clears "999 groups" at
- * ROUTE_TABLE_CHIP_FONT in a monospace stack (~7.2px/char); real tables run to
- * two digits. */
+/**
+ * Fixed slot the right-anchored group count is laid out in, which the name's truncation
+ * budget reserves. Fixed rather than measured because `toggleAllBox` puts the expand-all
+ * caret immediately left of it, and core has no font metrics to hit-test a measured one.
+ * 76px clears "999 groups" at ROUTE_TABLE_CHIP_FONT.
+ */
 export const ROUTE_TABLE_COUNT_SLOT_W = 76;
 
 /** The header's expand/collapse-all caret: box width, and the gap between it
@@ -75,22 +73,15 @@ export const ROUTE_TABLE_TARGET_WIDTH = NODE_WIDTH;
  * See `routeTargetIds`. */
 export const ROUTE_TABLE_TARGET_CHIP_H = ROUTE_TABLE_ROW_H - 2;
 
-/** Vertical pitch of a table's post-layout λ column: one slot per DISTINCT
- * placed target (see `placeRouteTargets`), never one per row. The +2 is the
- * clearance that keeps consecutive `ROUTE_TABLE_TARGET_CHIP_H` chips from
+/**
+ * Vertical pitch of a table's post-layout λ column: one slot per distinct placed target
+ * (see `placeRouteTargets`), never one per row. The +2 keeps consecutive chips from
  * touching.
  *
- * Pitching the column on the ROW index instead is what let a 42-row/3-λ API
- * draw a ~284px table whose λ column still spanned up to ~1,455px (the last
- * distinct λ pinned to whichever row first reaches it): the table's own
- * reserved height became `HEADER + groups * ROUTE_GROUP_ROW_H` while the column
- * kept its pre-collapse per-row pitch, and
- * `growAncestorBoxesForPlacedTargets` unions that column into the enclosing
- * container — so the container stayed ~1,400px tall and the gateway still could
- * not coexist on screen with its λs. Trunk routing is what makes a per-target
- * pitch safe: an edge leaves its row, runs to a shared vertical trunk and only
- * then turns into its λ, so a λ no longer has to sit level with the row that
- * reaches it. */
+ * A per-row pitch makes the column, and the container grown around it, as tall as every
+ * route in the API. Per-target is safe because an edge runs to a shared vertical trunk
+ * before it turns into its λ, so a λ need not sit level with its row.
+ */
 export const ROUTE_TABLE_TARGET_PITCH = ROUTE_TABLE_TARGET_CHIP_H + 2;
 
 /** Height of a collapsed prefix-group row. From the mock's 30px group rows —
@@ -122,27 +113,23 @@ function authTypeOf(node: ResourceNode): string | undefined {
   return typeof raw === "string" ? raw : undefined;
 }
 
-/** `extractAuthorizer`'s result: the row-facing `{ name, type }` plus —
- * only when resolved from a reference edge — the id of the authorizer NODE
- * itself, for the caller to fold into `consumedIds` the same way stage and
- * Route53 children already are (see `collapseRouteTables`). Absent for the
- * AuthorizationType-only fallback, which has no node to fold. Returned
- * alongside the row data rather than via a mutated out-parameter so the
- * function stays a pure resolver. */
+/**
+ * `extractAuthorizer`'s result: the row-facing `{ name, type }` plus the id of the
+ * authorizer node, for the caller to fold into `consumedIds`. The id is absent for the
+ * AuthorizationType-only fallback, which has no node.
+ */
 interface ResolvedAuthorizer extends RouteAuthorizer {
   nodeId?: string;
 }
 
-/** The authorizer guarding a route (v2) or method (REST). Prefers the
- * referenced authorizer RESOURCE — the parsers already resolved
- * `AuthorizerId: {Ref}` / `${aws_..._authorizer.x.id}` into an edge, so
- * walking it is provider-agnostic — and falls back to the bare
- * AuthorizationType. "NONE" is not an authorizer.
+/**
+ * The authorizer guarding a route (v2) or method (REST). Prefers the referenced authorizer
+ * resource, whose edge every parser resolves, and falls back to the bare AuthorizationType.
+ * "NONE" is not an authorizer.
  *
- * Only ever inspects the ROUTE's own outbound edges, never the resolved
- * authorizer's — so a Lambda-backed authorizer's backing function (a
- * separate node the authorizer itself references) is never returned here,
- * never folded into `consumedIds`, and stays on the canvas as real compute. */
+ * Reads only the route's own outbound edges, so a Lambda authorizer's backing function is
+ * never folded away.
+ */
 function extractAuthorizer(
   routeId: string,
   routeNode: ResourceNode,
@@ -197,10 +184,9 @@ interface RowBuild {
   authorizerNodeIds: Set<string>;
 }
 
-/** Builds rows for a v2 (HTTP/WebSocket) API from its CONTAINS'd routes —
- * the shape `collapseIntegrations` pre-wires (see `collapseRouteTables`'s doc
- * comment). Unchanged behavior, extracted verbatim so it can sit alongside
- * the REST path below. */
+/** Builds rows for a v2 (HTTP/WebSocket) API from the shape `collapseIntegrations`
+ * pre-wires: the API CONTAINS its routes and λs, and each route has a labeled REFERENCE
+ * edge to its λ. */
 function buildV2Rows(
   apiNode: ResourceNode,
   routeIds: string[],
@@ -222,14 +208,9 @@ function buildV2Rows(
       routeNode.attributes.routeKey; // Pulumi (aws:apigatewayv2/route:Route)
     const routeKey = typeof rawKey === "string" ? rawKey : routeNode.name;
     const { method, path } = parseRouteKey(routeKey);
-    // Excludes an authorizer target the same way findRestBackend/isRestPlumbing
-    // already excludes one on the REST path: a route's AuthorizerId/
-    // authorizer_id produces a REFERENCE edge exactly like its real
-    // integration target, and without this exclusion a route whose authorizer
-    // edge happens to sort first would wrongly become the row's targetId —
-    // and since a resolved authorizer node is folded away below (see
-    // extractAuthorizer), that targetId would dangle, pointing at a node no
-    // longer in the graph.
+    // Excludes an authorizer target: a route's authorizer id produces a REFERENCE edge
+    // exactly like its integration's, and if it sorted first it would become the row's
+    // targetId. The authorizer node is folded away below, so that id would dangle.
     const candidates = (outBySource.get(routeId) ?? []).filter((e) => {
       if (e.target === apiNode.id) return false;
       const candidate = nodeById.get(e.target);
@@ -293,39 +274,24 @@ function findNeighborOfType(
   return undefined;
 }
 
-// Any API Gateway (v1 or v2) sub-resource, matched by raw resourceType prefix
-// rather than enumerating every `ResourceType` member. Most REST sub-resources
-// (deployment, authorizer, model, request validator, gateway response, VPC
-// link, ...) have no dedicated `ResourceType` — `mapResourceType` falls them
-// all back to `ResourceType.UNKNOWN` — so a type-enum check alone would
-// under-exclude: e.g. a `aws_api_gateway_deployment`'s conventional
-// `depends_on = [aws_api_gateway_integration.x]` produces a REFERENCE edge
-// that makes the deployment an (undirected) neighbor of the integration, and
-// an `AWS::ApiGateway::Method`'s `AuthorizerId: {Ref: ...}` does the same for
-// a custom authorizer. Neither is ever a route's actual invoked backend.
-// `aws-native:apigateway(v2)?:` is the aws-native spelling, same prefix shape
-// as the classic `aws:` one.
+// Any API Gateway (v1 or v2) sub-resource, matched by raw resourceType prefix because most
+// have no `ResourceType` member and fall back to `UNKNOWN`. A deployment's `depends_on` or
+// a method's `AuthorizerId` makes one a neighbor of the integration, and none is ever a
+// route's backend.
 const REST_RESOURCE_TYPE_PATTERN =
   /^(aws_api_gateway_|aws_apigatewayv2_|AWS::ApiGateway(?:V2)?::|aws:apigateway\/|aws:apigatewayv2\/|aws-native:apigateway(?:v2)?:)/;
 
-// Any IAM resource, matched by the same raw-resourceType-prefix approach as
-// `REST_RESOURCE_TYPE_PATTERN` and for the identical reason: `aws_iam_role`/
-// `aws_iam_policy` have dedicated `ResourceType` members, but the sub-resources
-// an "AWS"-type integration's `credentials` chain can otherwise drag in as a
-// neighbor — `aws_iam_role_policy`, `aws_iam_role_policy_attachment`,
-// `aws_iam_policy_attachment`, an inline `AWS::IAM::ManagedPolicy`, etc. — do
-// not, and fall back to `ResourceType.UNKNOWN` just like the API Gateway case
-// above. None of these is ever a route's invoked backend.
+// Any IAM resource, matched by prefix for the same reason: role policies and policy
+// attachments fall back to `ResourceType.UNKNOWN`, and an "AWS"-type integration's
+// `credentials` chain can bring them in as neighbors.
 const IAM_RESOURCE_TYPE_PATTERN = /^(aws_iam_|AWS::IAM::|aws:iam\/|aws-native:iam:)/;
 
-/** REST (v1) API Gateway "plumbing" — every node that can end up an
- * incidental neighbor of a method/integration without ever being a row's
- * backend: the API Gateway resource tree itself, any IAM role/policy/
- * attachment an "AWS"-type integration references via `credentials` (an
- * execution role, never the invoked service — see
- * `REST_RESOURCE_TYPE_PATTERN`/`IAM_RESOURCE_TYPE_PATTERN`), and Lambda-invoke
- * permissions (folded separately, see `collapseRouteTables`' permission
- * loop). Anything else IS the backend, whatever its resource type. */
+/**
+ * REST (v1) API Gateway "plumbing": every node that can be a neighbor of a method or
+ * integration without being a row's backend. That is the API Gateway resource tree, IAM,
+ * and Lambda-invoke permissions, which `collapseRouteTables` folds separately. Anything
+ * else is the backend, whatever its type.
+ */
 function isRestPlumbing(node: ResourceNode): boolean {
   return (
     REST_RESOURCE_TYPE_PATTERN.test(node.resourceType) ||
@@ -335,19 +301,12 @@ function isRestPlumbing(node: ResourceNode): boolean {
 }
 
 /**
- * Resolves a REST integration's real backend: the node `nodeId` itself
- * references (a DIRECTED outbound edge, not undirected adjacency) that isn't
- * API Gateway plumbing (see `isRestPlumbing`). Directed on purpose — the
- * backend reference always originates FROM the method/integration (its own
- * `uri`/uri-equivalent points AT the backend), so restricting to outbound
- * edges excludes anything that merely references INTO this node instead
- * (e.g. a deployment's `depends_on`), without needing to enumerate every such
- * reverse-reference shape. An API Gateway integration can invoke Lambda,
- * Step Functions, SQS, SNS, DynamoDB, Kinesis, an HTTP endpoint, or nothing
- * at all (MOCK) — this makes no assumption about which. When more than one
- * non-plumbing outbound reference exists, the lowest node id wins: an
- * arbitrary but stable tiebreak so the same graph always resolves the same
- * row the same way.
+ * Resolves a REST integration's backend: the node `nodeId` references that is not plumbing
+ * (`isRestPlumbing`). Outbound edges only, since the reference always starts at the method
+ * or integration, which excludes a deployment's `depends_on` pointing in.
+ *
+ * The backend may be any service, or nothing at all (MOCK). With several candidates the
+ * lowest node id wins: arbitrary, but stable.
  */
 function findRestBackend(
   nodeId: string,
@@ -364,39 +323,21 @@ function findRestBackend(
 }
 
 /**
- * Builds rows for a REST (v1) API. Unlike v2, whose routes and λs
- * `collapseIntegrations` pre-wires into CONTAINS children with a labeled
- * route→λ edge, REST gets no such pre-pass — `collapseIntegrations` only
- * ever looks at `APIGW_V2_INTEGRATION` nodes. Every `aws_api_gateway_*` child
- * is discovered here directly off the raw REFERENCE edges the parsers emit
- * for `rest_api_id`/`RestApiId`/`restApi` (every REST sub-resource carries
- * one, so a direct edge to `apiNode` is what makes a node "this API's").
+ * Builds rows for a REST (v1) API. `collapseIntegrations` handles only v2, so every child
+ * is found here from the raw REFERENCE edges the parsers emit for
+ * `rest_api_id`/`RestApiId`/`restApi`.
  *
- * A REST resource's path is not carried on one node the way a v2 `route_key`
- * string is — resources form a tree via `parent_id`/`ParentId`/`parentId`
- * edges rooted at the API — so the path is reconstructed by walking that
- * tree to the root and joining `path_part` segments. A method with no
- * resource neighbor is attached directly to the root ("/").
+ * A REST path is spread over a tree of resources, so it is rebuilt by walking `parent_id`
+ * edges to the root and joining the `path_part` segments. A method with no resource
+ * neighbor is attached to the root ("/").
  *
- * The integration is usually its own node (Terraform/Pulumi); CloudFormation
- * always inlines Integration as a nested property of Method, so there is
- * never a separate node there — the backend reference lands directly on the
- * method instead. Falling back to the method's own outbound references when
- * no integration node is found covers both shapes with one code path. The
- * backend itself can be Lambda, Step Functions, SQS, SNS, DynamoDB, Kinesis,
- * an HTTP endpoint, or nothing (MOCK) — `findRestBackend` resolves to
- * whatever non-plumbing reference is there, making no assumption about its
- * type. When an integration is MOCK/HTTP-proxy/etc. with no such reference,
- * the row keeps its `integrationName` but `targetId` stays undefined — the
- * same "row with no target" shape a v2 non-Lambda route already produces.
+ * Terraform and Pulumi give the integration its own node. CloudFormation inlines it in the
+ * Method, so the backend reference is on the method itself. A MOCK or HTTP-proxy
+ * integration has no such reference, and its row keeps `integrationName` with no
+ * `targetId`.
  *
- * Deliberately NOT disambiguated: two methods on the same resource whose
- * integrations don't cross-reference their method (e.g. both hardcode
- * `http_method = "POST"` as a literal instead of referencing
- * `aws_api_gateway_method.x.http_method`) produce no method↔integration edge
- * at all, so that row's target is conservatively left unset rather than
- * guessed. This never mis-wires a row to the wrong λ; it only omits one in
- * an already-unusual authoring pattern.
+ * Two methods on one resource whose integrations hardcode `http_method` have no edge to
+ * tell them apart, so their rows get no target rather than a guess.
  */
 function buildRestRows(
   apiNode: ResourceNode,
@@ -499,34 +440,6 @@ function buildRestRows(
 const COGNITO_RESOURCE_TYPE_PATTERN =
   /^(aws_cognito_|AWS::Cognito::|aws:cognito\/|aws-native:cognito:)/;
 
-/**
- * Every node a folded authorizer references, other than plumbing — paired with
- * the label the re-pointed edge should carry.
- *
- * ALL of them, not the single "best" one. Folding the authorizer drops every
- * edge leaving it, so any reference omitted here becomes an island; and picking
- * one by `findRestBackend`'s lowest-node-id tiebreak means an arbitrary id
- * ordering decides which reference survives the fold — a Cognito authorizer's
- * user pool and its backing Lambda are both things the API is guarded BY, and
- * there is no reason to keep one and strand the other. Transferring a folded
- * node's edges to the node it folded into is the normal meaning of a fold.
- *
- * The LABEL is where the discrimination belongs. `"authorizer"` is a claim, and
- * it is only warranted for the Lambda the authorizer invokes or the Cognito
- * pool it validates against. Everything else keeps whatever label the ORIGINAL
- * edge carried, because the parsers emit REFERENCE edges from more than the
- * authorizer's functional attributes: `hclParser` scans the whole resource
- * block (so a `depends_on = [aws_cloudwatch_log_group.x]` becomes an edge) and
- * `pulumiParser` reads `goal.dependencies` the same way. Re-labelling one of
- * those would upgrade an ordering constraint into "the API is guarded by a log
- * group" — a relationship the template never describes.
- *
- * `isRestPlumbing` still filters the edge set itself: the API Gateway resource
- * tree (including the authorizer's own edge back to the API, which is what
- * keeps this from ever emitting a self-edge), the IAM role an
- * `authorizer_credentials` chain drags in, and Lambda permissions. A JWT
- * authorizer references nothing at all and yields an empty list.
- */
 // The attributes that actually name what an authorizer is backed BY, across
 // every provider spelling: the invoked Lambda's URI, and a Cognito authorizer's
 // user-pool ARNs. An edge is only "authorizer" if the target is named in one of
@@ -540,21 +453,19 @@ const AUTHORIZER_BACKING_ATTRIBUTES = [
   "providerArns", // Pulumi, Cognito
 ] as const;
 
-/** Whether `token` appears in `haystack` as a whole reference token rather than
- * as part of a longer identifier.
+/** Whether `ch` continues an identifier, so cannot border a reference token. */
+const isIdentifierChar = (ch: string) => /[A-Za-z0-9_-]/.test(ch);
+
+/**
+ * Whether `token` appears in `haystack` as a whole reference token rather than as part of a
+ * longer identifier.
  *
- * A bare `includes` is not good enough here, and gets the SAME bug class wrong
- * that this check exists to fix: a Terraform `authorizer_uri` of
- * `${aws_lambda_function.auth_fn.invoke_arn}` contains the string "auth", so an
- * unrelated λ named `auth` — precisely the incidental `depends_on` reference
- * #653 is about — would match its own backing. Requiring the neighbours to be
- * non-identifier characters lets `auth_fn` match inside `.auth_fn.` while
- * rejecting `auth`, since the `_` that follows it is an identifier character.
- * Every reference syntax we care about delimits with `.`, `"`, `[`, `/`, `:`
- * or `$`, all of which qualify. */
+ * A bare `includes` would match an unrelated λ named `auth` inside
+ * `${aws_lambda_function.auth_fn.invoke_arn}` (#653). The neighbours must be non-identifier
+ * characters, which every reference syntax's delimiters are.
+ */
 export function containsReferenceToken(haystack: string, token: string): boolean {
   if (token === "") return false;
-  const isIdentifierChar = (ch: string) => /[A-Za-z0-9_-]/.test(ch);
   let from = 0;
   while (true) {
     const at = haystack.indexOf(token, from);
@@ -566,18 +477,103 @@ export function containsReferenceToken(haystack: string, token: string): boolean
   }
 }
 
+/** Longer ids resolve by exact equality only, longer names not at all, and a
+ * longer field only by exact id, so `referenceTokenLookup`'s work stays bounded. */
+const TOKEN_CAP = 256;
+const FIELD_CAP = 4096;
+/** The trie holds at most this many nodes, so a graph of many long ids cannot
+ * make it hundreds of megabytes. Once full it takes nothing more: later ids
+ * resolve by exact equality only, and no name resolves at all, since a name
+ * looks unique only when every node that shares it was counted. */
+export const TRIE_CAP = 65536;
+
+interface TokenTrie {
+  next: Map<string, TokenTrie>;
+  /** Graph index of the first candidate with this id. */
+  id?: number;
+  /** Graph indices of the candidates with this name. */
+  names?: number[];
+}
+
+/**
+ * Resolves a Task field's logical id (see `decodeStateMachine`) to a node other than
+ * `selfId`: an exact id, then the first node in graph order whose id is a reference token
+ * in the field, then the one node whose name is. Names come last because a Terraform node's
+ * name is its bare block label, so `aws_dynamodb_table.orders` would claim
+ * `${aws_lambda_function.orders.arn}` (#2106).
+ *
+ * Ids and names go into a trie once per decode, so a field costs at most its length times
+ * TOKEN_CAP, however many nodes the graph has.
+ */
+export function referenceTokenLookup(
+  nodes: readonly Pick<ResourceNode, "id" | "name">[],
+  selfId: string,
+): (logicalId: string) => string | undefined {
+  const ids: string[] = [];
+  const exact = new Set<string>();
+  const root: TokenTrie = { next: new Map() };
+  let room = TRIE_CAP;
+  let full = false;
+  const insert = (token: string): TokenTrie | undefined => {
+    if (full || token.length > TOKEN_CAP) return undefined;
+    let at = root;
+    for (let k = 0; k < token.length; k++) {
+      let child = at.next.get(token[k]);
+      if (!child) {
+        if (room === 0) {
+          full = true;
+          return undefined;
+        }
+        room--;
+        child = { next: new Map() };
+        at.next.set(token[k], child);
+      }
+      at = child;
+    }
+    return at;
+  };
+  for (const { id, name } of nodes) {
+    if (id === selfId) continue;
+    const idAt = insert(id);
+    if (idAt) idAt.id ??= ids.length;
+    const named = insert(name);
+    if (named) {
+      named.names ??= [];
+      named.names.push(ids.length);
+    }
+    ids.push(id);
+    exact.add(id);
+  }
+  return (field) => {
+    if (exact.has(field)) return field;
+    if (field.length > FIELD_CAP) return undefined;
+    const bounded = (k: number) => !isIdentifierChar(field[k] ?? "");
+    let first = ids.length;
+    const named = new Set<number[]>();
+    let nameHits = 0;
+    for (let start = 0; start < field.length; start++) {
+      if (!bounded(start - 1)) continue;
+      let at = root.next.get(field[start]);
+      for (let end = start + 1; at; at = at.next.get(field[end++])) {
+        if (!bounded(end)) continue;
+        first = Math.min(first, at.id ?? first);
+        if (at.names && !named.has(at.names)) {
+          named.add(at.names);
+          nameHits += at.names.length;
+        }
+      }
+    }
+    if (first < ids.length) return ids[first];
+    return nameHits === 1 && !full ? ids[[...named][0][0]] : undefined;
+  };
+}
+
 /**
  * Whether `target` is named inside one of the authorizer's backing attributes.
  *
- * Every parser preserves raw properties verbatim (`cfnParser` keeps
- * `resource.Properties`, `hclParser` the config block, `pulumiParser` the
- * goal's inputs), so an authorizer carries the URI that names its function —
- * but as an unresolved fragment: CloudFormation leaves a `Fn::Join` around an
- * `Fn::GetAtt` on the logical id, Terraform an `${aws_lambda_function.x.arn}`
- * interpolation. Rather than re-implement each provider's reference syntax, we
- * serialize the attribute and look for the target's own id or name as a whole
- * reference token — see `containsReferenceToken` for why a bare substring match
- * is not good enough.
+ * Parsers keep raw properties, so the URI that names the function is an unresolved fragment
+ * in each provider's own syntax. Rather than parse each one, serialize the attribute and
+ * look for the target's id or name as a whole token (`containsReferenceToken`).
  */
 function namedInFunctionalAttribute(authorizer: ResourceNode, target: ResourceNode): boolean {
   for (const key of AUTHORIZER_BACKING_ATTRIBUTES) {
@@ -594,6 +590,20 @@ function namedInFunctionalAttribute(authorizer: ResourceNode, target: ResourceNo
   return false;
 }
 
+/**
+ * Every node a folded authorizer references, other than plumbing, paired with the label the
+ * re-pointed edge should carry.
+ *
+ * All of them, because folding the authorizer drops every edge leaving it and any reference
+ * omitted here is stranded.
+ *
+ * Only the Lambda it invokes or the Cognito pool it validates against is labelled
+ * `"authorizer"`. The parsers also emit REFERENCE edges for `depends_on` and Pulumi's
+ * `goal.dependencies`, so everything else keeps its original label.
+ *
+ * `isRestPlumbing` drops the authorizer's edge back to the API, which would otherwise
+ * become a self-edge. A JWT authorizer references nothing and yields an empty list.
+ */
 function authorizerBackings(
   authorizer: ResourceNode,
   outBySource: Map<string, ResourceEdge[]>,
@@ -623,12 +633,9 @@ function authorizerBackings(
 
 /**
  * Collapses each API Gateway container into a single sized leaf node carrying a
- * `routeTable`. Display-time only — never persisted. For v2 APIs this runs
- * after `collapseIntegrations`, whose output shape (API CONTAINS its routes
- * and λs; each route has a labeled REFERENCE edge to its λ) it consumes. REST
- * (v1) APIs get no such pre-pass — `collapseIntegrations` never touches them
- * — so their rows are built directly off raw REFERENCE edges; see
- * `buildRestRows`'s doc comment for that shape.
+ * `routeTable`. Display-time only, never persisted. Runs after `collapseIntegrations`,
+ * whose v2 output shape it consumes; REST (v1) rows come from raw REFERENCE edges
+ * (`buildRestRows`).
  */
 export function collapseRouteTables(graph: ArchGraph): ArchGraph {
   if (!hasGraphArrays(graph)) return graph;
@@ -699,28 +706,18 @@ export function collapseRouteTables(graph: ArchGraph): ArchGraph {
     }
     for (const id of consumedIds) removedNodes.add(id);
 
-    // In the display pipeline the permission nodes are already gone —
-    // `filterGraphForDisplay` hides them and stamps each surviving neighbour
-    // with the other survivors of that same grant, so the API carries the ids
-    // it was granted invoke on. Equivalent to the node-walking loop below by
-    // construction (a stamped peer is a surviving neighbour of a permission
-    // that also neighboured this API), and the two coexist so an unfiltered
-    // graph — every other caller, and every route-table test that hand-builds
-    // one — still resolves its shields the original way.
+    // In the display pipeline `filterGraphForDisplay` has already hidden the permission
+    // nodes and stamped the API with the ids it was granted invoke on. The node-walking
+    // loop below covers an unfiltered graph; both must stay.
     const granted = new Set(apiNode.invokePermissionPeers ?? []);
     for (const row of rows) {
       if (row.targetId && granted.has(row.targetId)) row.hasInvokePermission = true;
     }
 
-    // Folding the authorizer node would otherwise strand whatever it
-    // references: the edge filter below drops every edge touching a removed
-    // node, and `authorizer → authorizerFn` (or `→ userPool`) is one of them —
-    // leaving that node on the canvas with nothing attached to it. Re-point
-    // those edges at the API, so what guards it stays connected to it. A JWT
-    // authorizer references nothing and contributes no edge. A node that is
-    // ALSO one of this table's row targets already has its own row edge (with a
-    // `rowIndex`, which drives trunk routing); a second, rowIndex-less edge
-    // would draw a stray extra line into the same chip.
+    // Re-point what the authorizer references at the API, since the edge filter below drops
+    // every edge touching a removed node and would strand it. A node that is also a row
+    // target already has its own row edge with a `rowIndex`; a second one would draw a
+    // stray line into the same chip.
     const rowTargetIds = new Set(rows.flatMap((row) => (row.targetId ? [row.targetId] : [])));
     const authorizerBackingIds = new Set<string>();
     for (const authorizerId of authorizerNodeIds) {
@@ -767,59 +764,32 @@ export function collapseRouteTables(graph: ArchGraph): ArchGraph {
       removedNodes.add(child.id);
     }
 
-    // Stages resolve two ways, and both have to exist (#673).
-    //
-    // Off the graph: no parser emits `api --contains--> stage`, so the walk
-    // above never reached one and the stage chip was permanently absent. What
-    // they DO emit is a reference the other way (`stage → api`, via
-    // `ApiId`/`api_id`/`apiId`), which is what `neighbors` indexes.
-    //
-    // Off the stamp: in the display pipeline `filterGraphForDisplay` has
-    // already hidden the stage node by the time this pass runs, so there is no
-    // node left to walk to — it leaves `apiStageNames` behind instead, exactly
-    // as it does for `invokePermissionPeers`. The two paths coexist rather than
-    // one replacing the other, so an unfiltered graph (every other caller, and
-    // every route-table test that hand-builds one) still resolves its stage the
-    // structural way.
+    // Stages resolve two ways, and both have to exist (#673). In an unfiltered graph the
+    // stage references its API (`stage → api`), which `neighbors` indexes; no parser emits
+    // a CONTAINS edge. In the display pipeline `filterGraphForDisplay` has already hidden
+    // the stage and left `apiStageNames` behind.
     const stageChips = new Set(apiNode.apiStageNames ?? []);
     for (const neighborId of neighborsOf(apiNode.id)) {
       const neighbor = nodeById.get(neighborId);
       if (!neighbor || !STAGE_RESOURCE_TYPES.has(neighbor.resourceType)) continue;
       stageChips.add(stageNameOf(neighbor));
 
-      // Fold the NODE away only when the chip is all it carried. Removal drops
-      // every edge incident to it, so a stage that also references something
-      // else — an access-log group, a shared deployment — would strand that
-      // node with nothing attached to it.
+      // Fold the node away only when the chip is all it carried: removal drops its edges,
+      // which would strand anything else it references, such as an access-log group.
       //
-      // Re-pointing those edges at the API (what the authorizer fold above
-      // does) was the other option and it is worse here. An authorizer has one
-      // backing and a meaningful label; stages are plural per API and routinely
-      // share a target, so N stages on one log group mint N identical edges,
-      // and a target already wired to the API gains a redundant anti-parallel
-      // one. Worse, an unmarked re-point into a λ that is another table's row
-      // target fails `routeTargetIds`' single-owner test and silently costs it
-      // its λ-column slot — the regression `viaAuthorizer` exists to prevent.
+      // Do not re-point those edges at the API as the authorizer fold does. Stages often
+      // share a target, so that mints duplicate edges, and an unmarked one into another
+      // table's row target costs it its λ-column slot in `routeTargetIds`.
       //
-      // Keeping the node costs one box, and only on the UNFILTERED path: the
-      // display filter hides stages outright, so that path is the canvas "show
-      // hidden resources" reveal — where the user has explicitly asked to see
-      // exactly this node, still attached to its API and its log group.
-      //
-      // The test below deliberately asks "does it reference anything else that
-      // exists?" rather than "would folding strand anything?". The stricter
-      // question is the one answerable from `nodeById`/`neighbors` alone, both
-      // built before this loop opens and never written inside it — so the
-      // answer cannot depend on which API is visited first. Consulting
-      // `removedNodes` would fold a few more stages (one whose only other
-      // neighbour is a permission this same iteration just folded) at the cost
-      // of reintroducing exactly that order-dependence.
+      // The test asks whether the stage references anything else that exists, not whether
+      // folding strands it. Consulting `removedNodes` would make the answer depend on which
+      // API is visited first.
       const foldable = [...neighborsOf(neighbor.id)].every(
         (id) => id === apiNode.id || !nodeById.has(id),
       );
       if (foldable) removedNodes.add(neighbor.id);
     }
-    chips.push(...[...stageChips].sort());
+    chips.push(...[...stageChips].filter((name) => !name.includes("${")).sort());
 
     tableByApiId.set(apiNode.id, {
       rows,
@@ -829,15 +799,9 @@ export function collapseRouteTables(graph: ArchGraph): ArchGraph {
       authorizers: [...new Set(rows.flatMap((r) => (r.authorizer ? [r.authorizer.name] : [])))],
     });
 
-    // Dissolving the API container must PROMOTE its surviving children to the
-    // API's own parent, not orphan them. `groupByStack` skips every node that
-    // is already contained (an integration λ is a CONTAINS child of its API
-    // after `collapseIntegrations`), so those λs never got a stack edge of
-    // their own — dropping the API's edges without this left them with no
-    // container at all, laid out at the root outside their stack's box with
-    // every edge back into the stack stretched across the diagram. In a CDK
-    // or CloudFormation project every resource belongs to a stack, so a
-    // surviving node must never come out of this pass parentless.
+    // Promote the API's surviving children to the API's own parent. `groupByStack` skips a
+    // node that is already contained, so an integration λ has no stack edge of its own and
+    // would otherwise be laid out at the root, outside its stack.
     const apiParentId = containerOf.get(apiNode.id);
     for (const containsEdge of containsEdges) {
       removedEdges.add(containsEdge.id);
@@ -872,14 +836,10 @@ export function collapseRouteTables(graph: ArchGraph): ArchGraph {
       return {
         ...n,
         routeTable: table,
-        // Reserved LAYOUT footprint, not the drawn size — Dagre must budget
-        // room for the table plus its post-layout λ column (placeRouteTargets
-        // moves those λs to `ROUTE_TABLE_WIDTH + ROUTE_TABLE_TARGET_GAP` past
-        // the table, or FURTHER when it has to steer the column clear of
-        // something — see `clearColumn`, the one thing in this pipeline that
-        // can leave the footprint reserved here) or a neighboring stack's box lands on top of that
-        // column. Every renderer/anchor must keep using ROUTE_TABLE_WIDTH,
-        // the drawn width, not this.
+        // The reserved layout footprint, not the drawn size: Dagre must budget room for the
+        // table plus its post-layout λ column, or a neighboring stack lands on it. The
+        // column can still leave this footprint when `clearColumn` steers it. Every
+        // renderer and anchor must use ROUTE_TABLE_WIDTH, the drawn width.
         size: {
           width: ROUTE_TABLE_WIDTH + ROUTE_TABLE_TARGET_GAP + ROUTE_TABLE_TARGET_WIDTH,
           // The COLLAPSED height — one row per prefix group, every group shut.
@@ -903,36 +863,17 @@ export function collapseRouteTables(graph: ArchGraph): ArchGraph {
   };
   if (pendingPromotions.length === 0) return collapsed;
 
-  // Deferred to here, and computed against the COLLAPSED graph, because the
-  // filter below is a question only the finished graph can answer:
-  // `stillContained` reads the surviving CONTAINS edges, which is not
-  // decidable from inside the per-API loop.
+  // Computed here because `stillContained` reads the surviving CONTAINS edges, which only
+  // the collapsed graph has.
   //
-  // Promotion is now UNCONDITIONAL for a surviving child whose effective
-  // parent was the dissolved API — including one `placeRouteTargets` will
-  // relocate into its table's own λ column. That relocation no longer costs
-  // it a rank: `LayoutOptions.unranked` (see layoutGraph.ts) withholds every
-  // column-placed λ, and every edge touching it, from the layout engine
-  // entirely, so giving it a CONTAINS edge here cannot make Dagre reserve
-  // rank-space for it — both `growContainersToFitChildren` (success path) and
-  // `computeContainerBounds` (the grid-fallback path this promoted edge now
-  // also newly reaches) skip a child with no computed position, and the
-  // success path's cluster rects are built from the withheld subgraph, never
-  // the promoted edge. What promotion buys a column-placed λ is a container
-  // in the OUTPUT graph — the same one its stack's box is grown around by
-  // `growAncestorBoxesForPlacedTargets` below — so canvas grouping/collapse
-  // never sees a λ with no parent at all.
-  // A child two APIs both claimed (`collapseIntegrations` mints one CONTAINS
-  // edge per api/child pair) keeps the surviving claim when only one of them
-  // dissolves, and does not also gain a promoted one.
+  // Promotes every surviving child whose effective parent was the dissolved API, including
+  // one `placeRouteTargets` will move into the λ column. That one costs no rank space,
+  // because `LayoutOptions.unranked` withholds it from the layout engine; promotion gives
+  // it a container in the output graph, so canvas grouping and collapse never see a λ
+  // without a parent.
   //
-  // This is HYGIENE. It has outlived two justifications already — geometry
-  // stopped needing it at #771 (promotions are appended after
-  // `collapsed.edges`, so a surviving authored claim wins under
-  // first-parent-wins) and collapse at #773 — and deletion, the one
-  // multi-parent consumer a duplicate could hurt, only ever resolves against a
-  // pre-collapse graph. Keep it, but do not write a third mechanism down here
-  // without checking that a test can turn red for it.
+  // A child two APIs both claimed keeps the surviving claim when only one dissolves, and
+  // gains no promoted edge.
   const stillContained = new Set(
     collapsed.edges.filter((e) => e.type === EdgeType.CONTAINS).map((e) => e.target),
   );

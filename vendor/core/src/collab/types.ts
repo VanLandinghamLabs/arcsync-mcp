@@ -41,11 +41,9 @@ export interface CommentThreadReply extends CommentReply {
 }
 
 /**
- * A shared comment thread as returned by the comments API (#460). Extends the
- * CommentPin shape so the overlay/panel render path is unchanged. Author
- * identity (Auth0 `sub`) never crosses the wire — the server computes
- * `isMine`/`myReactions` per caller instead; `author` is a display-name
- * snapshot taken server-side at write time.
+ * A shared comment thread as the comments API returns it (#460). Author identity (Auth0
+ * `sub`) never crosses the wire: the server computes `isMine`/`myReactions` per caller, and
+ * `author` is a display-name snapshot taken at write time.
  */
 export interface CommentThread extends CommentPin {
   replies?: Record<string, CommentThreadReply>;
@@ -155,13 +153,9 @@ export interface WsSyncPartFrame {
 }
 
 /**
- * The `code` field of the collaboration WebSocket's `error` frame — the wire
- * contract between `ws-default/handler.ts` (which posts it) and
- * `collaboration.ts` (which reads it). It lives here so renaming a code
- * breaks the build on both sides instead of silently on one.
- *
- * Client-side persistence failures that never travel the wire (a closed
- * socket) are NOT members: this union describes only what the server sends.
+ * The `code` field of the collaboration WebSocket's `error` frame, shared by
+ * `ws-default/handler.ts` and `collaboration.ts` so renaming a code breaks the build on
+ * both sides. Client-side failures that never travel the wire are not members.
  */
 export type WsErrorCode =
   | "lookup_truncated"
@@ -185,11 +179,10 @@ export type WsErrorCode =
    */
   | "version_conflict"
   /**
-   * The caller's role in the acting org is below Editor (spec §5.2). Never
-   * retryable — the server decides the same way for every frame — so the
-   * client should stop streaming edits. The frame also carries the REST 403
-   * body (`errorCode: "ROLE_REQUIRED"`, `minimum`, `actual`) so one branch
-   * serves both transports.
+   * The caller's role in the acting org is below Editor (spec §5.2). Never retryable, so
+   * the client should stop streaming edits. The frame also carries the REST 403 body
+   * (`errorCode: "ROLE_REQUIRED"`, `minimum`, `actual`), so one branch serves both
+   * transports.
    */
   | "role_required"
   /**

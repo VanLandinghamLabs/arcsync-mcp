@@ -48,6 +48,7 @@ function clientFor(c: Credential, fail?: () => Error): ApiClient {
       return `${c.clientId} GET ${path}` as T;
     },
     post: async <T>(path: string) => `${c.clientId} POST ${path}` as T,
+    put: async <T>(path: string) => `${c.clientId} PUT ${path}` as T,
   };
 }
 
@@ -269,6 +270,7 @@ describe("makeSessionClient", () => {
                 throw new CredentialRejectedError("revoked");
               },
               post: async () => "warm" as never,
+              put: async () => "warm" as never,
             }
           : clientFor(c),
       warn: vi.fn(),
@@ -294,6 +296,7 @@ describe("makeSessionClient", () => {
                 throw new CredentialRejectedError("revoked");
               },
               post: async () => "x" as never,
+              put: async () => "x" as never,
             }
           : clientFor(c, () => new CredentialRejectedError("revoked too")),
       warn: vi.fn(),
@@ -318,6 +321,7 @@ describe("makeSessionClient", () => {
                 throw new CredentialRejectedError("revoked");
               },
               post: async () => "x" as never,
+              put: async () => "x" as never,
             }
           : clientFor(c, () => new ApiError(500, "boom")),
       warn: vi.fn(),

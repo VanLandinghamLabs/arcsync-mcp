@@ -108,15 +108,22 @@ export function foldInvokeConfigs(graph: ArchGraph): ArchGraph {
   const railsByOwner = new Map<string, FallbackRail[]>();
   const pending: ResourceEdge[] = [];
 
-  for (const node of graph.nodes) {
-    if (!INVOKE_CONFIG_TYPES.has(node.resourceType) || containerIds.has(node.id)) continue;
+  const configs = graph.nodes.filter(
+    (node) => INVOKE_CONFIG_TYPES.has(node.resourceType) && !containerIds.has(node.id),
+  );
+  if (configs.length === 0) return graph;
 
-    const incident = graph.edges.filter(
-      (e) =>
-        e.type !== EdgeType.CONTAINS &&
-        e.source !== e.target &&
-        (e.source === node.id || e.target === node.id),
-    );
+  // One pass over the edges for every config rather than one per config: a
+  // Serverless provider-level retry setting mints a config per function.
+  const incidentOf = new Map<string, ResourceEdge[]>(configs.map((node) => [node.id, []]));
+  for (const e of graph.edges) {
+    if (e.type === EdgeType.CONTAINS || e.source === e.target) continue;
+    incidentOf.get(e.source)?.push(e);
+    incidentOf.get(e.target)?.push(e);
+  }
+
+  for (const node of configs) {
+    const incident = incidentOf.get(node.id) as ResourceEdge[];
     const neighbours = [
       ...new Set(incident.map((e) => (e.source === node.id ? e.target : e.source))),
     ]

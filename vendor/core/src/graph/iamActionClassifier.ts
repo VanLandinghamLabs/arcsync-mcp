@@ -189,6 +189,22 @@ const INVOKE_ACTIONS: ReadonlySet<string> = new Set([
   "lambda:invokefunctionurl",
 ]);
 
+/** Whether an IAM `Action`, wildcards included, covers invoking a function. */
+export function mayGrantInvoke(action: string): boolean {
+  const pattern = action.toLowerCase();
+  return [...INVOKE_ACTIONS].some((name) => globMatches(pattern, name));
+}
+
+/** Whether an IAM `Action` is one of SES's own sends, `ses:*` included. A bare
+ * `*` is not: an administrator's grant says nothing about mail. */
+export function grantsMail(action: string): boolean {
+  const pattern = action.toLowerCase();
+  return (
+    pattern.startsWith("ses:") &&
+    ["ses:sendemail", "ses:sendrawemail"].some((name) => globMatches(pattern, name))
+  );
+}
+
 /**
  * A label for what a Deny statement's actions take away: "denies invoke",
  * "denies writes". `undefined` unless every action is named exactly (no

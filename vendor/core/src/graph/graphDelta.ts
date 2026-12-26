@@ -88,6 +88,8 @@ const PERSISTED_KEYS = [
 function fingerprint(n: ResourceNode): string {
   const picked: Record<string, unknown> = {};
   for (const k of PERSISTED_KEYS) picked[k] = n[k];
+  // The declared name shown for it depends on which other resources share it.
+  if (n.writtenTitle !== undefined) picked.name = n.writtenTitle;
   return stableStringify(picked);
 }
 

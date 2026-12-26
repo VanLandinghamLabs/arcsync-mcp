@@ -7,6 +7,7 @@ import { TOOLS, type ToolContext, type ToolDef } from "./tools.js";
 const INSTRUCTIONS = `ArcSync parses infrastructure-as-code (Terraform, CloudFormation, AWS CDK, Pulumi, Azure ARM, Serverless Framework) into architecture diagrams. Use these tools instead of inferring architecture from source files:
 - list_diagrams finds the graphId for a repository; get_diagram returns it as Mermaid (or JSON) with a canvas link.
 - describe_resource explains one resource and its relationships.
+- describe_diagram stores a summary and group names for a parsed diagram, checked against its resources.
 - get_delta shows what a pull request, or a re-parse, changed.
 - start_parse spends quota; check list_diagrams first. Poll get_parse_status after it.
 - To draw an architecture yourself: list_icons for icon ids, validate_diagram until it reports OK, then push_diagram for a canvas and Notion embed link. get_diagram_source returns a pushed diagram's source to edit.

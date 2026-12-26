@@ -25,6 +25,7 @@ export class CredentialRejectedError extends ApiError {
 export interface ApiClient {
   get<T>(path: string): Promise<T>;
   post<T>(path: string, body: unknown): Promise<T>;
+  put<T>(path: string, body: unknown): Promise<T>;
 }
 
 /** Refresh this long before `exp`, so a request never leaves with a token that
@@ -160,7 +161,11 @@ export function makeApiClient(config: Config, fetchImpl: FetchLike, now: () => n
     return pending;
   }
 
-  async function request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  async function request<T>(
+    method: "GET" | "POST" | "PUT",
+    path: string,
+    body?: unknown,
+  ): Promise<T> {
     const send = async (forceRefresh: boolean) =>
       fetchImpl(`${config.apiUrl}${path}`, {
         method,
@@ -192,5 +197,6 @@ export function makeApiClient(config: Config, fetchImpl: FetchLike, now: () => n
   return {
     get: (path) => request("GET", path),
     post: (path, body) => request("POST", path, body),
+    put: (path, body) => request("PUT", path, body),
   };
 }

@@ -4,7 +4,7 @@ import { pushTo } from "./multimap.js";
 import type { ArchGraph, ResourceEdge, ResourceNode } from "./types.js";
 import { EdgeType, ResourceType } from "./types.js";
 
-const CUSTOM_DOMAIN_RESOURCE_TYPES: ReadonlySet<string> = new Set([
+export const CUSTOM_DOMAIN_RESOURCE_TYPES: ReadonlySet<string> = new Set([
   "AWS::ApiGatewayV2::DomainName",
   "aws_apigatewayv2_domain_name",
   "aws:apigatewayv2/domainName:DomainName",
@@ -15,7 +15,7 @@ const CUSTOM_DOMAIN_RESOURCE_TYPES: ReadonlySet<string> = new Set([
   "aws-native:apigateway:DomainName",
 ]);
 
-const API_MAPPING_RESOURCE_TYPES: ReadonlySet<string> = new Set([
+export const API_MAPPING_RESOURCE_TYPES: ReadonlySet<string> = new Set([
   "AWS::ApiGatewayV2::ApiMapping",
   "aws_apigatewayv2_api_mapping",
   "aws:apigatewayv2/apiMapping:ApiMapping",

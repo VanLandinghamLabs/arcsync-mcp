@@ -23,6 +23,12 @@ function fakeApi(routes: Record<string, Handler>) {
       if (!h) throw new ApiError(404, `no route POST ${path}`);
       return h(body) as T;
     },
+    async put<T>(path: string, body: unknown) {
+      calls.push(`PUT ${path} ${JSON.stringify(body)}`);
+      const h = routes[`PUT ${path}`];
+      if (!h) throw new ApiError(404, `no route PUT ${path}`);
+      return h(body) as T;
+    },
   };
   return { api, calls };
 }
@@ -122,10 +128,11 @@ describe("arcsync MCP server", () => {
     expect(client.getServerVersion()?.version).toBe(pkg.version);
   });
 
-  it("advertises eleven tools, read-only except start_parse and push_diagram", async () => {
+  it("advertises its tools, read-only except those that store something", async () => {
     const { client } = await connect({});
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
+      "describe_diagram",
       "describe_resource",
       "get_delta",
       "get_diagram",
@@ -139,7 +146,48 @@ describe("arcsync MCP server", () => {
       "validate_diagram",
     ]);
     const writable = tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name);
-    expect(writable.sort()).toEqual(["push_diagram", "start_parse"]);
+    expect(writable.sort()).toEqual(["describe_diagram", "push_diagram", "start_parse"]);
+  });
+
+  describe("describe_diagram", () => {
+    const written = {
+      summary: [{ text: "Orders are saved to a table.", nodeIds: ["aws_dynamodb_table.orders"] }],
+      groups: [{ name: "Orders", nodeIds: ["aws_dynamodb_table.orders"] }],
+    };
+
+    it("stores the summary and group names, and links the canvas", async () => {
+      const { call, calls } = await connect({
+        "PUT /graphs/g1/briefing": () => ({ status: "updated" }),
+      });
+      const out = await call("describe_diagram", { graphId: "g1", ...written });
+      expect(calls).toEqual([`PUT /graphs/g1/briefing ${JSON.stringify(written)}`]);
+      expect(out.text).toContain("https://arcsync.dev/canvas/g1");
+    });
+
+    it("says so when an empty one removed what was stored", async () => {
+      const { call } = await connect({
+        "PUT /graphs/g1/briefing": () => ({ status: "removed" }),
+      });
+      const out = await call("describe_diagram", { graphId: "g1", summary: [], groups: [] });
+      expect(out.text).toMatch(/^Removed/);
+    });
+
+    it("refuses a sentence that points at no resource before calling the API", async () => {
+      const { call, calls } = await connect({});
+      const out = await call("describe_diagram", {
+        graphId: "g1",
+        summary: [{ text: "It is fast.", nodeIds: [] }],
+        groups: [],
+      });
+      expect(out.isError).toBe(true);
+      expect(calls).toEqual([]);
+    });
+
+    it("hands get_diagram's JSON the stored one, for the agent to edit", async () => {
+      const { call } = await connect({ "GET /graphs/g1": () => canon({ briefing: written }) });
+      const out = JSON.parse((await call("get_diagram", { graphId: "g1", format: "json" })).text);
+      expect(out.briefing).toEqual(written);
+    });
   });
 
   describe("list_diagrams", () => {

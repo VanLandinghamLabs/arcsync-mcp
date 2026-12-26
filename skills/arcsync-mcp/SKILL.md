@@ -1,6 +1,6 @@
 ---
 name: arcsync-mcp
-description: Use when the user asks how their cloud infrastructure fits together, what a resource connects to, what a pull request changes in their infrastructure, wants the cards on their diagram to read more clearly, or wants an architecture diagram of a repository that has Terraform, AWS CDK, CloudFormation, Pulumi, Azure ARM or Serverless Framework code, and the ArcSync MCP tools (list_diagrams, get_diagram, describe_resource, get_delta, start_parse) are available. To draw a new diagram for a spec instead, use the arcsync-diagrams skill (validate_diagram, push_diagram, get_diagram_source, list_icons).
+description: Use when the user asks how their cloud infrastructure fits together, what a resource connects to, what a pull request changes in their infrastructure, wants the cards on their diagram to read more clearly, wants a parsed diagram summarized or its groups named, or wants an architecture diagram of a repository that has Terraform, AWS CDK, CloudFormation, Pulumi, Azure ARM or Serverless Framework code, and the ArcSync MCP tools (list_diagrams, get_diagram, describe_resource, describe_diagram, get_delta, start_parse) are available. To draw a new diagram for a spec instead, use the arcsync-diagrams skill (validate_diagram, push_diagram, get_diagram_source, list_icons).
 ---
 
 # ArcSync MCP tools
@@ -18,6 +18,7 @@ ArcSync parses infrastructure-as-code into an architecture graph: resources, plu
 | "What changed since last week?" | `list_versions` → `get_delta` with `version` (Pro) |
 | A repo that has no diagram yet | `start_parse`, then `get_parse_status` every few seconds until `completed` |
 | Clearer cards: "what is this resource for?" is not on the diagram | `describe_resource` to read a card's attributes → fix the IaC (see "Clearer cards" below) |
+| A summary on the diagram, or groups named for what they do | `get_diagram` with `format: "json"` → `describe_diagram` (see "Summary and group names" below) |
 | To draw a diagram for a spec, not parse a repo | `list_icons` → `validate_diagram` → `push_diagram` (see the arcsync-diagrams skill); `get_diagram_source` to edit a pushed one |
 
 ## Rules
@@ -37,6 +38,17 @@ A card's first line is the resource's own description, and its title is the reso
 3. To retitle a resource that is already deployed, set `arcsync:title`: resource `Metadata` in CloudFormation and CDK, a tag in Terraform and Pulumi, written as a plain map (`tags = { "arcsync:title" = "..." }`) or as a `{ key, value }` entry in a tag list (Pulumi `aws-native`, Terraform `awscc`). The tag is not read from a `merge(...)` expression in Terraform source, from GCP labels or from ARM tags. It wins over the resource's name and id, and it changes in place. For a **new** resource, choose a CDK construct id, Terraform block label or Pulumi resource name that says its role (`OrderWorkflow`, not `Fn2`).
 4. Do not rename an existing resource or change its physical name to improve a title: the cloud provider replaces it, and a replaced table or bucket loses its data. Some descriptions cannot change in place either (a security group's, an IAM managed policy's, an RDS or ElastiCache parameter group's, among others), so set those only on new resources.
 5. Before you commit, preview the change with `cdk diff`, `terraform plan`, `pulumi preview`, a CloudFormation change set or `az deployment group what-if`, and confirm every edit is an in-place update. Take out any edit that shows a replacement.
+
+## Summary and group names
+
+`describe_diagram` stores a summary and group names that everyone in the workspace sees on the canvas. Ask the user before you replace ones that are already there (`get_diagram`'s JSON has them as `briefing`).
+
+1. Call `get_diagram` with `format: "json"`. Take every id from that answer. When it says its lists are cut, describe only what you were shown.
+2. Write up to 8 sentences. Give each one the ids of the resources that show it is true. If no resource shows it, leave it out: do not add facts from the README or from memory.
+3. Name groups by what they do for the system (`Diagram parsing`, `Billing`), not by type (`Lambdas`). A resource goes in one group at most. Leave out resources that fit nowhere; ArcSync groups those itself.
+4. A refusal lists the ids the parse does not have. Correct them from `get_diagram` and call again.
+
+A later parse keeps what still points at a resource it has, and drops the rest.
 
 ## Setup (if the tools are missing)
 

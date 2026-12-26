@@ -2,21 +2,11 @@ import { NODE_WIDTH } from "./edgeGeometry.js";
 import type { FallbackRail, ResourceNode } from "./types.js";
 
 /**
- * The rail STRIP itself — its geometry, its type tag, and the shape a fold
- * hands a renderer. Nothing about which resources fold, or why.
+ * The rail strip: its geometry, its type tag, and the keys and shape its producers share.
  *
- * Split out of `foldFallbackNodes` when `foldNetworkGlue` became its second
- * producer, and the split is load-bearing rather than tidiness: the Mermaid
- * renderer runs the networking fold, and reaching these four helpers through
- * the dead-letter pass dragged all of it — the fallback key tables, the
- * attribute walk, the redrive-policy reader — into the lazy chunk Mermaid
- * shares with the icon registry, taking it 9.7 KB -> 12.7 KB against an
- * 11 KB budget. This module imports nothing but `NODE_WIDTH` and a type.
- *
- * Both fold passes and both renderers go through here, which is the other half
- * of the point: `fallbackRailNameLeft` is the one formula the canvas and the
- * thumbnail must agree on exactly, and it has already drifted once when each
- * side owned a copy.
+ * Apart from `foldFallbackNodes` because the Mermaid renderer runs the networking fold, and
+ * importing these through that pass would pull all of it into Mermaid's lazy chunk and over
+ * its bundle budget. Keep this module's imports to `NODE_WIDTH` and types.
  */
 
 /** Drawn height of one collapsed rail strip. */
@@ -61,17 +51,12 @@ export function normalizeKey(key: string): string {
 }
 
 /**
- * Keys whose subtree declares a fallback target — matched against attribute
- * keys by `foldFallbackNodes`' walk, and against `ResourceEdge.viaProperty` by
- * its `declaredByEdge`. Normalized (lowercase,
- * `_`/`-` stripped) so CloudFormation's `RedrivePolicy`, Terraform's
- * `redrive_policy` and Pulumi's `redrivePolicy` all collapse to one entry.
- * Kept here rather than in `foldFallbackNodes` so `isFallbackProperty`'s
- * readers do not pull that whole pass into their chunk.
+ * Keys whose subtree declares a fallback target, matched against attribute keys and against
+ * `ResourceEdge.viaProperty`. Normalized (lowercase, `_`/`-` stripped), so `RedrivePolicy`,
+ * `redrive_policy` and `redrivePolicy` are one entry.
  *
- * `redriveallowpolicy` is deliberately absent: it names the queues allowed to
- * redrive INTO this one — the reverse direction — so folding on it would swallow
- * a real source queue.
+ * `redriveallowpolicy` is deliberately absent: it names the queues allowed to redrive into
+ * this one, so folding on it would swallow a real source queue.
  */
 export const FALLBACK_KEYS: ReadonlySet<string> = new Set([
   "redrivepolicy",
@@ -86,17 +71,11 @@ export const FALLBACK_KEYS: ReadonlySet<string> = new Set([
   // because the walk sets the scope at the first fallback key it meets
   // going down, not only at the top level.
   "onfailure",
-  // Azure. Both of these name a SEPARATE entity rather than a sub-queue, so
-  // both have a real node on the other end — the `<queue>/$DeadLetterQueue`
-  // sub-queue people think of is a different thing and never appears in a
-  // template. Neither FOLDS, though; see `EDGE_LABEL_KEYS`.
+  // Azure. Both name a separate entity with its own node, not the
+  // `<queue>/$DeadLetterQueue` sub-queue, and neither folds (`EDGE_LABEL_KEYS`).
   //
-  // `deadletterdestination` reaches the fold's matcher only through
-  // `viaProperty`: its value spells the target as a `resourceId(...)`
-  // expression, and `candidateIdsFor` offers the bare last segment only when
-  // the declarer sits under the target's namespace — which an Event Grid
-  // subscription does not. The ARM parser resolves that expression at parse
-  // time and tags the edge, which is why the key can be here at all. See #807.
+  // `deadletterdestination` reaches the matcher only through `viaProperty`: its value is a
+  // `resourceId(...)` expression, which the ARM parser resolves (#807).
   "forwarddeadletteredmessagesto",
   "deadletterdestination",
   ...FALLBACK_LOG_KEYS,
@@ -105,23 +84,18 @@ export const FALLBACK_KEYS: ReadonlySet<string> = new Set([
 /**
  * Whether a parser should record `property` as an edge's `viaProperty`.
  *
- * The Terraform plan and ARM parsers tag ONLY fallback-keyed properties, never
- * every reference. The Pulumi plan parser is the exception (#2936): its inputs
- * keep no reference at all, so it tags every edge, preferring a fallback key
- * when several properties name one target, and every reader that treats a tag
- * as meaning something tests it with this function. Why the others tag only
- * fallback keys:
+ * The Terraform plan and ARM parsers tag only fallback-keyed properties. The Pulumi plan
+ * parser tags every edge (#2936), because its inputs keep no reference at all, so every
+ * reader must test a tag with this function. Why the others do not:
  *
- * - It makes the choice order-independent. Both callers keep the first property
- *   that names a given target, and a DLQ referenced from some other property
- *   too (a `policy`, a `tags` blob) would otherwise win or lose on JSON key
- *   order and silently stop folding.
- * - `viaProperty` is PERSISTED. Tagging every edge grows the canonical graph by
- *   ~37 bytes per edge, and `writeHistorySnapshot` stores `graphData` inline in
- *   a DynamoDB item against a hard 400 KB cap with no S3 fallback.
- * - The field reaches anonymous gallery viewers through the public read, which
- *   filters nodes and edges by predicate but never picks fields. Recording only
- *   what the fold needs keeps that surface to a handful of known key names.
+ * 1. Callers keep the first property that names a target, so tagging all of them would make
+ * the fold depend on JSON key order.
+ *
+ * 2. The field is persisted, and `writeHistorySnapshot` stores the graph inline against
+ * DynamoDB's 400 KB item cap.
+ *
+ * 3. It reaches anonymous gallery viewers, so it should hold only a handful of known key
+ * names.
  */
 export function isFallbackProperty(property: string): boolean {
   return FALLBACK_KEYS.has(normalizeKey(property));
@@ -168,13 +142,9 @@ export function readNumber(
 }
 
 /**
- * The rail's short type tag.
- *
- * Keyed off the normalized attribute key that declared a fallback fold, or —
- * for `foldNetworkGlue`, which keys on reference edges rather than on a bag —
- * off the join RESOURCE's own name. One switch rather than a table per pass:
- * the tag drives `fallbackRailNameLeft`, so two tables is how one renderer
- * would start reserving a width the other does not.
+ * The rail's short type tag, keyed off the normalized attribute key that declared a
+ * fallback fold, or off the join resource's name for `foldNetworkGlue`. One switch for
+ * both, because the tag drives `fallbackRailNameLeft`.
  */
 export function railLabelFor(key: string): string {
   if (FALLBACK_LOG_KEYS.has(key)) return "LOGS";
@@ -191,17 +161,9 @@ export function railLabelFor(key: string): string {
 }
 
 /**
- * One rail, from the node it folds.
- *
- * Exported so every producer builds the shape through exactly this function
- * rather than assembling it by hand — `displayFilter`'s log-group
- * compensation, `foldFallbackNodes`' own fold, and `foldNetworkGlue`'s two
- * networking rails all write the same four fields, and a hand-built one is how
- * their contents would quietly start disagreeing.
- *
- * `policy` is the caller's, not derived here: a dead-letter rail expands to a
- * redrive policy, a route's to its destination and target, and there is no
- * shared reading of a folded node that produces both.
+ * One rail, from the node it folds. Every producer builds the shape here, so their contents
+ * cannot disagree. `policy` is the caller's: a dead-letter rail expands to a redrive policy
+ * and a route's to its destination.
  */
 export function fallbackRailFor(
   folded: Pick<ResourceNode, "id" | "name">,
@@ -217,11 +179,9 @@ export function fallbackRailFor(
 }
 
 /**
- * The nodes a fold leaves behind: the folded ones dropped, and each survivor's
- * new rails APPENDED to whatever it already carries, never replacing it.
- * `filterGraphForDisplay` stamps a LOGS rail upstream of the folds (see
- * `collectLogGroupRails`), and overwriting would silently drop it on any node
- * that also gains a rail here.
+ * The nodes a fold leaves behind: the folded ones dropped, and each survivor's new rails
+ * appended to what it already carries. Never replace them: `filterGraphForDisplay` stamps a
+ * LOGS rail before the folds run.
  */
 export function nodesAfterFold(
   nodes: ResourceNode[],
@@ -237,16 +197,9 @@ export function nodesAfterFold(
 }
 
 /**
- * Left edge of a rail's NAME, in the group-local space both renderers draw in
- * (x=0 is the node box's centre) — after the `↳` glyph and the type tag.
- *
- * Lives in core, not in either renderer, because BOTH must draw the name in the
- * same column and they have no other way to agree: the canvas cannot import
- * from `packages/backend`, and the backend renderer's own tests are skipped
- * wherever the native canvas binding is missing (CI included), so a duplicated
- * formula there ships unverified. It already drifted exactly that way — the
- * thumbnail's copy was missing this function's `FALLBACK_RAIL_TAG_GAP`, putting
- * its name column 8px left of the canvas's on every rail.
+ * Left edge of a rail's name, in the group-local space both renderers draw in (x=0 is the
+ * node box's centre), after the `↳` glyph and the type tag. In core because the canvas and
+ * the thumbnail must use the same column.
  */
 export function fallbackRailNameLeft(label: string, cardWidth = NODE_WIDTH): number {
   return (
@@ -255,6 +208,20 @@ export function fallbackRailNameLeft(label: string, cardWidth = NODE_WIDTH): num
     label.length * FALLBACK_RAIL_TAG_CHAR_W +
     FALLBACK_RAIL_TAG_GAP
   );
+}
+
+const MAX_COUNTED_LINES = 12;
+
+/** One line per rail a counted strip stands for, each under the name the
+ * viewer gave it, then a count of those past the last line. */
+export function countedStripLines(
+  rails: readonly FallbackRail[],
+  nameOf: (rail: FallbackRail) => string = (rail) => rail.name,
+): string[] {
+  const lines = rails.map((rail) => [nameOf(rail), ...rail.policy].join("  "));
+  return lines.length > MAX_COUNTED_LINES
+    ? [...lines.slice(0, MAX_COUNTED_LINES - 1), `+${lines.length - MAX_COUNTED_LINES + 1} more`]
+    : lines;
 }
 
 /** Drawn height a node's rails add to its box, collapsed or expanded. */

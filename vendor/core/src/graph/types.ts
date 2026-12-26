@@ -46,12 +46,10 @@ export enum ResourceType {
    * associations into `Subnet -> NACL` edges (`foldNetworkGlue`). */
   EC2_NETWORK_ACL = "aws_network_acl",
 
-  // Networking "join" resources. Each one expresses a RELATIONSHIP rather than
-  // a thing — an association, a route, an attachment — and `foldNetworkGlue`
-  // folds them display-time into the node that owns them. They are still
-  // first-class types: a graph that is never folded (Mermaid, the account
-  // export, a `Route` whose table was filtered away) has to draw them as
-  // something better than an `UNKNOWN` grey box.
+  // Networking "join" resources, which express a relationship rather than a thing.
+  // `foldNetworkGlue` folds them at display time, but an unfolded graph (the account
+  // export, a `Route` whose table was filtered away) still has to draw them as something
+  // better than `UNKNOWN`.
   EC2_ROUTE_TABLE_ASSOCIATION = "aws_route_table_association",
   EC2_ROUTE = "aws_route",
   EC2_INTERNET_GATEWAY_ATTACHMENT = "aws_internet_gateway_attachment",
@@ -311,39 +309,23 @@ export type ProjectType = (typeof ALL_PROJECT_TYPES)[number];
 export type IacEngine = Extract<ProjectType, "terraform" | "cloudformation" | "serverless">;
 
 /**
- * The engines ArcSync executes server-side, in a per-language sandbox builder.
+ * The engines ArcSync executes server-side, in a per-language sandbox builder, and the only
+ * ones `checkAndConsumeSynth` meters. Everything else parses statically at almost no cost.
  *
- * These are the two expensive ones — a 10 GB Docker Lambda running a package
- * manager and a synth for 25-160s — and the only two `checkAndConsumeSynth`
- * meters against `serverSynthsPerMonth`. Everything else parses statically on
- * the cheap lane at roughly $0.00008.
- *
- * Spelled once, as an array, because two places have to agree on it and used
- * to do so by repeating a literal: the sandbox router decides here whether to
- * charge a synth, and the Action's Lane A exists precisely to move this set
- * into the caller's own CI. An engine metered here with no Action path leaves
- * those users nothing to do but stop at the quota or pay (#1083).
+ * Shared with the sandbox router, which decides whether to charge. An engine metered here
+ * with no path through the Action leaves its users only the quota or an upgrade (#1083).
  */
 export const SERVER_SYNTH_ENGINES = ["cdk", "pulumi"] as const;
 
 export type ServerSynthEngine = (typeof SERVER_SYNTH_ENGINES)[number];
 
 /**
- * The engines the GitHub Action can upload an artifact for.
+ * The engines the GitHub Action can upload an artifact for: a directory of
+ * `*.template.json`, or a plan file from `terraform show -json` or `pulumi preview
+ * --save-plan`.
  *
- * Its `collectArtifacts` reads a directory of `*.template.json` (CDK synth
- * output) or a single plan file — `terraform show -json`, or
- * `pulumi preview --save-plan`. Nothing else has a CI representation it can
- * send.
- *
- * A SUPERSET of `SERVER_SYNTH_ENGINES`, and that is the load-bearing property:
- * an engine ArcSync meters as a server synth with no Action path leaves those
- * users nothing to do but stop at the free quota or pay. Pinned by a test in
- * `workflowPr.test.ts`, and read by the docs guard so the Action's own setup
- * guide cannot quietly stop mentioning an engine it accepts.
- *
- * CloudFormation, ARM and Serverless Framework are absent at no cost: they parse
- * statically on the cheap lane, so there is no compute to move.
+ * Must stay a superset of `SERVER_SYNTH_ENGINES`, so every metered engine has a free path;
+ * `workflowPr.test.ts` pins that. The docs guard reads this list too.
  */
 export const ACTION_UPLOADABLE_ENGINES = [...SERVER_SYNTH_ENGINES, "terraform"] as const;
 
@@ -430,6 +412,9 @@ export interface FallbackRail {
   /** Lines the canvas drops into the rail when the parent is selected —
    * `maxReceiveCount 3`, `retention 14d · fifo false`. May be empty. */
   policy: string[];
+  /** The rails a counted strip (`5 alarms`) stands for. Its own `nodeId` names
+   * no resource, so renames, search and the inspector read these. */
+  folded?: FallbackRail[];
 }
 
 /** One Application Auto Scaling policy, reduced to the row the inspector draws.
@@ -506,13 +491,13 @@ export interface ScalingSpec {
   scalableDimension?: string;
   serviceNamespace?: string;
   policies: ScalingPolicy[];
-  /** Alarms this fold also removed — those that existed only to drive these
-   * policies. An alarm that also pages elsewhere keeps its node and is absent
-   * here, even though its threshold still feeds a policy's `trigger`.
+  /**
+   * Alarms this fold also removed. One that also pages elsewhere keeps its node and is
+   * absent here.
    *
-   * Names, not just a count: an alarm is gone as a node, so `computeMatches`
-   * indexes these against the service the way it indexes a rail and a policy,
-   * and `nodeId` is what a viewer's rename override is still keyed on. */
+   * Names, not a count, because `computeMatches` searches them on the service; `nodeId`
+   * keys a viewer's rename override.
+   */
   foldedAlarms: { nodeId: string; name: string }[];
 }
 
@@ -521,28 +506,22 @@ export interface ResourceNode {
   type: ResourceType;
   provider: string;
   name: string;
+  /** The title its source gives it, where `name` is a declared name instead
+   * because other resources share that title. */
+  writtenTitle?: string;
   resourceType: string;
   attributes: Record<string, unknown>;
   /**
-   * Parser provenance: the `attributes`-relative key paths whose value holds
-   * data recovered from a `jsonencode(...)` expression rather than written
-   * literally. Set by `hclParser` (Terraform HCL is the only source of a
-   * decode) and PERSISTED, because it describes where the data came from rather
-   * than how some pass chose to draw it.
+   * Parser provenance: the `attributes`-relative key paths whose value was decoded from a
+   * `jsonencode(...)` expression. Set by `hclParser` and persisted.
    *
-   * A PATH rather than a top-level key, because hcl2json lifts a nested HCL
-   * block to a top-level `attributes` key: one `jsonencode` under an EventBridge
-   * pipe's `source_parameters` would otherwise mark that whole block, including
-   * the `dead_letter_config` sibling that is provider schema and folds. Array
-   * indices are omitted — hcl2json's single-element block arrays are a
-   * representation artifact, never an author's choice.
+   * A path rather than a top-level key, because hcl2json lifts a nested block to a
+   * top-level key, and one `jsonencode` under an EventBridge pipe's `source_parameters`
+   * would mark its `dead_letter_config` sibling too. Array indices are omitted.
    *
-   * `foldFallbackNodes` reads it: inside a decoded document every key is the
-   * template author's, so a fallback-shaped one (an ASL state named
-   * `OnFailure`, an SSM key named `deadLetterQueue`) is a collision that would
-   * DELETE a separately declared resource. Outside one the keys are the
-   * provider's schema, and the fold walks them as it always has. Segments are
-   * stored in the parser's spelling and normalized by the reader.
+   * `foldFallbackNodes` reads it: inside a decoded document the keys are the author's, so a
+   * fallback-shaped one is a collision that would delete a real resource. Segments keep the
+   * parser's spelling; the reader normalizes them.
    */
   decodedPaths?: string[][];
   /** Parser provenance: `attributes` keys whose value AWS CDK filled in because
@@ -557,26 +536,25 @@ export interface ResourceNode {
    * it: what a `StoredPosition` inside it is measured from. Set by
    * `layoutGraph`, never persisted. */
   pinOrigin?: { x: number; y: number };
+  /** On an open container, the boxes around members placed by hand too far away
+   * for its own box to reach. Display-time only, stamped by `layoutGraph`. */
+  outposts?: Array<{ x: number; y: number; width: number; height: number }>;
   /** Synthesized by the display-time `collapseRouteTables` pass. Never parsed,
    * never persisted. */
   routeTable?: RouteTable;
-  /** Folded 1:1 fallback resources, written by TWO display-time passes and
-   * appended to, never replaced: `filterGraphForDisplay` stamps a LOGS rail for
-   * an owned CloudWatch log group (which it removes as a node, #617), then
-   * `foldFallbackNodes` appends everything it folds itself. Never parsed, and
-   * never written to the canonical stored graph — but, like
-   * `invokePermissionPeers`, the filter-stamped half DOES appear in API
-   * responses and in any layout-QA fixture regenerated from filter output. */
+  /**
+   * Folded resources drawn as strips under the card. Several display-time passes add to
+   * it, so append and never replace: `filterGraphForDisplay` stamps a LOGS rail for an
+   * owned log group (#617), then the fold passes add theirs. Never parsed or stored, but the
+   * filter's half does appear in API responses and in regenerated layout-QA fixtures.
+   */
   fallbackRails?: FallbackRail[];
   /**
-   * How many networking join resources `foldNetworkGlue` found that this node
-   * owns — its route-table associations, routes, gateway attachments, instance
-   * profile. Same display-time-only lifecycle as `fallbackRails`.
+   * How many networking join resources `foldNetworkGlue` found that this node owns.
+   * Display-time only, like `fallbackRails`.
    *
-   * Stamped whether or not the joins actually folded, which is the whole point:
-   * it is what the per-node caret counts, and the caret has to read the same
-   * number in both states or expanding a node would make its own "roll up 3"
-   * control disappear.
+   * Stamped whether or not the joins folded: the per-node caret shows this number and must
+   * not disappear when the node is expanded.
    */
   networkGlue?: number;
   /** Application Auto Scaling folded onto this service by `foldAutoscaling`.
@@ -585,12 +563,12 @@ export interface ResourceNode {
   /** Task definition folded onto this service by `foldEcsTopology`. Same
    * display-time-only lifecycle as `scaling`. */
   task?: TaskSpec;
-  /** Ids a dropped `AWS::Lambda::Permission` node linked this node to, stamped
-   * by `filterGraphForDisplay` so `collapseRouteTables` can still set a route
-   * row's invoke shield once the grant node itself is hidden. Display-time
-   * only: never parsed, and never written to the canonical stored graph
-   * (it does appear in API responses and in the committed layout-QA fixtures,
-   * which are snapshots of filter output). */
+  /**
+   * Ids a dropped `AWS::Lambda::Permission` node linked this node to, stamped by
+   * `filterGraphForDisplay` so `collapseRouteTables` can still set a route row's invoke
+   * shield. Never parsed or stored, but it appears in API responses and in the committed
+   * layout-QA fixtures.
+   */
   invokePermissionPeers?: string[];
   /** Names of the API Gateway stages that referenced this API, stamped by
    * `filterGraphForDisplay` so `collapseRouteTables` can still show the stage
@@ -622,12 +600,11 @@ export interface ResourceEdge {
   aslTransition?: AslTransitionKind;
   direction?: EdgeDirection;
   points?: Array<{ x: number; y: number }>;
-  /** Laid-out box for `label`, set by `layoutGraph` only when the Mermaid
-   * engine ran (never on the grid fallback) and `label` is set — dagre
-   * convention, so `x`/`y` are the box's CENTRE, not its top-left, matching
-   * how the canvas places a `FabricText`/`Textbox` via `originX`/`originY:
-   * "center"`. See `AdapterResult.edgeLabelRects` for where the numbers
-   * come from. */
+  /**
+   * Laid-out box for `label`, set by `layoutGraph` only when the Mermaid engine ran and
+   * `label` is set. Dagre convention: `x`/`y` are the box's centre, not its top-left. See
+   * `AdapterResult.edgeLabelRects`.
+   */
   labelRect?: { x: number; y: number; width: number; height: number };
   /** Index of the route-table row this edge leaves from. Set by
    * `collapseRouteTables`; drives row-anchored edge geometry. */
@@ -638,66 +615,53 @@ export interface ResourceEdge {
    * inbound source, or a λ backing one API's authorizer loses its chip column
    * in an unrelated API's table (#654). Display-time only, never persisted. */
   viaAuthorizer?: boolean;
-  /** Set by `collapseRouteTables` on a CONTAINS edge it minted to re-parent a
-   * dissolved API's child onto the API's own container. Carries MODEL
-   * containment (group membership, collapse, hiding, the inspector) but not
-   * the "this node is nested in that box, leave its position alone" claim an
-   * authored CONTAINS edge makes: the child was placed by a layout that had no
-   * such parent, so `placeRouteTargets`' band sweep must still be free to move
-   * it off a table's λ column. See `placeRouteTargets`' `nestedIds`.
-   * Display-time only, never persisted. */
+  /**
+   * Set by `collapseRouteTables` on a CONTAINS edge it minted to re-parent a dissolved
+   * API's child onto the API's own container. It carries group membership but not "leave
+   * this node's position alone": the child was laid out without that parent, so
+   * `placeRouteTargets`' band sweep must stay free to move it. Display-time only.
+   */
   viaPromotion?: boolean;
   /**
-   * The parent property whose value produced this edge, as the parser spelled
-   * it (`redrive_policy`, `redrivePolicy`). Set at PARSE time, unlike the two
-   * display-time markers above, and therefore persisted.
+   * The parent property whose value produced this edge, as the parser spelled it
+   * (`redrive_policy`). Set at parse time and persisted, unlike the two markers above.
    *
-   * `foldFallbackNodes` normally recovers this by walking the parent's
-   * `attributes` for a fallback-keyed subtree naming the target — which works
-   * wherever `attributes` preserves the reference verbatim (CloudFormation's
-   * `Ref`/`Fn::GetAtt`, Terraform HCL's `${...}` interpolation). Two parsers
-   * destroy it before `attributes` is built: `terraform show -json` resolves
-   * `planned_values` to concrete ARNs, and a Pulumi plan replaces every
-   * cross-resource reference with an unknown-output sentinel. Both DO still
-   * know the property name at the point they mint the edge — from
-   * `configuration.*.expressions` and `goal.propertyDependencies` respectively
-   * — so they record it here instead. The Pulumi plan parser records it on
-   * every edge, not only fallback-keyed ones (see `isFallbackProperty`).
+   * `foldFallbackNodes` normally finds this by walking `attributes`, but `terraform show
+   * -json` resolves references to ARNs and a Pulumi plan replaces them with a sentinel.
+   * Both parsers still know the property when they mint the edge, so they record it here.
+   * The Pulumi parser records it on every edge (see `isFallbackProperty`).
    *
-   * Being persisted means a graph stored before this shipped has no value and
-   * folds nothing until re-parsed. That is a real cost, and the reason the
-   * attribute walk stays the primary mechanism rather than being replaced by
-   * this: the walk reads data every parser has always written, so it fired
-   * retroactively on existing CloudFormation and HCL graphs the day it landed.
+   * A graph stored before this shipped has no value, so the attribute walk stays the
+   * primary mechanism.
    */
   viaProperty?: string;
   /**
-   * Which networking join resource `foldNetworkGlue` folded away to mint this
-   * edge. Display-time only, never persisted — the same contract as
-   * `viaAuthorizer` and `viaPromotion`.
+   * Which networking join resource `foldNetworkGlue` folded away to mint this edge.
+   * Display-time only.
    *
-   * It is what gives the edge's `label` precedence over every other verb
-   * source in `classifyEdgeSemantics`: the fold KNOWS what the relationship is,
-   * where the endpoint-type heuristics only guess. Without it a
-   * RouteTable → EC2 instance edge reads "invokes", which a route table does
-   * not do.
+   * It gives the edge's `label` precedence in `classifyEdgeSemantics`, whose endpoint-type
+   * heuristics would call a RouteTable → EC2 instance edge "invokes".
    */
   viaFold?: NetworkGlueKind;
+  /** `false` on a reference between functions whose source is known to hold no
+   * permission to invoke, so the edge is not drawn as a call. Absent when it
+   * may, or when its role could not be read in full. Set at parse time and persisted. */
+  mayInvoke?: false;
   /** Set by `inferCrossEngineEdges` on an edge inferred from literal string
    * matching across two engines. Best-effort — the canvas renders these dashed
    * and the display filter can hide them. Persisted. */
   inferredCrossEngine?: true;
+  /** Set by `inferExternalSystems` on an edge read from a name rather than a
+   * value. Drawn dashed, as `inferredCrossEngine` is. Persisted. */
+  inferred?: true;
   /** An authored edge's metadata other than its `kind`. Never set by a parser. */
   attributes?: Record<string, unknown>;
 }
 
 /**
- * The networking join resources `foldNetworkGlue` folds. Lives here rather than
- * in that pass because `ResourceEdge` carries one, and an edge type importing
- * from a display pass would invert the dependency every other marker respects.
- *
- * `instanceProfile` is deliberately absent: a profile folds to a RAIL only and
- * mints no edge, so no edge can carry it.
+ * The networking join resources `foldNetworkGlue` folds into an edge. Here rather than in
+ * that pass because `ResourceEdge` carries one, and a type must not import from a display
+ * pass. `instanceProfile` is absent: it folds to a rail only.
  */
 export type NetworkGlueKind =
   | "routeTableAssociation"
@@ -712,19 +676,21 @@ export interface GraphMetadata {
   generatedAt: string;
   sourceFiles?: string[];
   /**
-   * The exact id prefixes `mergePrefixedGraphs` used to merge multiple source
-   * documents into this graph (one per document, e.g. a CloudFormation stack
-   * name or an ARM template's filename stem). `groupByStack` treats a prefix
-   * in this list as a real container regardless of what it looks like — the
-   * source of truth for "this is a document boundary," not a shape guess.
-   * Unset for a graph built from a single document.
+   * The exact id prefixes `mergePrefixedGraphs` used to merge several source documents into
+   * this graph. `groupByStack` treats each as a real container whatever it looks like.
+   * Unset for a single document.
    */
   stackPrefixes?: string[];
   /**
-   * The author's top-level layout direction, for a hand-authored graph (a
-   * Mermaid `direction`). `layoutGraph` uses it when the caller passes no
-   * `rankdir`, and `renderMermaid` emits it. Parsers never set it, so an IaC
-   * graph keeps the engine's TB default.
+   * What `groupByStack` titles a stack's container, by id prefix, where the prefix alone
+   * misleads: a Terraform module drawn once for five calls (`forwarder ×5`), or
+   * `network-2`, which is really `prod/network`. Lists only the prefixes that need one.
+   */
+  stackLabels?: Record<string, string>;
+  /**
+   * The author's top-level layout direction for a hand-authored graph (a Mermaid
+   * `direction`). `layoutGraph` uses it when the caller passes no `rankdir`, and
+   * `renderMermaid` emits it. Parsers never set it.
    */
   rankdir?: GraphRankdir;
   /** Set on a graph built from ArcSync diagram syntax rather than parsed IaC. */
@@ -790,73 +756,50 @@ export interface LayoutOptions {
   /** `false` returns the engine's own placement, without `compactLayout`. */
   compact?: boolean;
   /**
-   * Ids withheld from the layout engine: they are given no position here, and
-   * every edge incident to one is withheld too. Only the layout INPUT is
-   * affected — the returned graph still carries every node and edge it was
-   * given.
+   * Ids withheld from the layout engine, along with every edge incident to one. The
+   * returned graph still carries them all.
    *
-   * The caller MUST position these nodes itself afterwards (the canvas and the
-   * thumbnail both hand this the `routeTargetIds` set that `placeRouteTargets`
-   * re-derives). Nothing here is computed for a withheld id, so it comes back
-   * carrying whatever `position` it was HANDED IN: none for a node laid out
-   * from scratch, but a stale INPUT coordinate for one that already had a
-   * position (`positionMap.get(node.id) ?? node.position`). Either way it is a
-   * caller bug — deliberately not papered over with an invented coordinate,
-   * which would be silently wrong geometry — and the stale-coordinate case is
-   * the more misleading of the two, because it is visibly *somewhere* rather
-   * than visibly missing.
+   * The caller must position these nodes afterwards (`placeRouteTargets` does, from the
+   * same `routeTargetIds` set). A withheld node comes back with whatever `position` it was
+   * handed in: none, or a stale one.
    *
-   * A labelled edge touching a withheld node has no `labelRect` COMPUTED for
-   * it, same as its `points` — so a renderer that draws model labels needs a
-   * fallback anchor for it, and the canvas has one (a chord-midpoint
-   * `FabricText`, the same idiom and anchor its "N routes" count already
-   * uses); see the design doc's §2 correction. Same caveat as the node case
-   * above: nothing is cleared, only left uncomputed (`...edge` then
-   * `...(labelRect ? ... : {})`), so an edge handed in with a `labelRect` from
-   * a PREVIOUS layout keeps that stale box. Neither production caller
-   * re-lays-out its own output, so this is a contract note, not a live path.
+   * A labelled edge touching a withheld node gets no computed `labelRect`, so a renderer
+   * needs a fallback anchor. A `labelRect` or `points` from a previous layout is not
+   * cleared.
    *
-   * `pinnedPositions` wins when an id appears in both: a pin is the caller's
-   * own positioning, just applied here rather than after layout, and the
-   * containers it sits in are grown around it as usual. Production callers no
-   * longer produce that combination — `routeTargetIds`' own `pinned` parameter
-   * takes a manually-positioned λ out of the withheld set — but the precedence
-   * is defined rather than left to chance for any other caller.
+   * `pinnedPositions` wins when an id appears in both.
    *
-   * A pin is applied AFTER the engine ran, so anything the engine computed for
-   * that node describes a coordinate it no longer occupies. Routed `points`
-   * stay attached (`resolveEdgeWaypoints` refuses a polyline whose endpoints
-   * left their borders; one slid along a border keeps its pre-pin route), but
-   * an edge's `labelRect` has no consumer-side
-   * validation at all, so `layoutGraph` withholds it from every edge incident
-   * to a pinned node — same outcome as an unranked one, and the same renderer
-   * fallback catches it.
-   *
-   * Intended for leaf ids. Withholding a container leaves its children
-   * unparented for layout and is not supported. Withholding a container's
-   * ONLY child also leaves the container itself with no computed `size` at
-   * all (nothing left to size it around), so callers fall back to
-   * `NODE_WIDTH`/`NODE_HEIGHT` for it same as any other sizeless node.
+   * For leaf ids only. Withholding a container leaves its children unparented, and
+   * withholding a container's only child leaves the container with no computed `size`.
    */
   unranked?: ReadonlySet<string>;
   /**
-   * The text each container's name chip shows, by container id, when it is
-   * not the node's own `name`: the canvas leads with the type and reads the
-   * rename override. Layout reserves room above a container's first child for
-   * this text wrapped to the container's width, less `lead`: the chip-unit
-   * width of the icon, swatch and chevron drawn beside it.
+   * The text each container's name chip shows, by container id, when it is not the node's
+   * `name`. Layout reserves room above the first child for this text wrapped to the
+   * container's width, less `lead`: the chip-unit width of the icon, swatch and chevron
+   * beside it.
    */
   containerTitles?: Readonly<Record<string, { text: string; lead?: number }>>;
+  /**
+   * Every container in the order the diagram declares them, the collapsed ones included.
+   * A collapsed group is a childless node, which the engine would otherwise order after
+   * every open one.
+   */
+  groupOrder?: readonly string[];
+  /**
+   * Widths the engine keeps for cards drawn narrower than that, by id. Each comes back at
+   * its own size in the middle of the room kept for it.
+   */
+  reservedWidths?: Readonly<Record<string, number>>;
 }
 
 export type InkColor = "amber" | "red" | "green" | "blue" | "neutral";
 export type InkCorners = "sharp" | "rounded";
 
 /**
- * A freehand pen annotation. Geometry is stored as strings, not number
- * arrays: overrides travel as jsondiffpatch deltas, and an array diffs as a
- * splice delta that throws on a receiver whose copy is stale, while a string
- * replaces as one `[old, new]` pair. Encode/decode in `inkStroke.ts`.
+ * A freehand pen annotation. Geometry is stored as strings: overrides travel as
+ * jsondiffpatch deltas, and an array diffs as a splice that throws on a receiver whose copy
+ * is stale. Encode/decode in `inkStroke.ts`.
  */
 export interface InkStroke {
   id: string;
@@ -874,13 +817,10 @@ export interface InkStroke {
 }
 
 /**
- * A node the user dragged. `x`/`y` are where it was drawn. `dx`/`dy` are the
- * same point measured from the `pinOrigin` of its container `parent`, and win
- * while the node is still in `parent`, so a layout that moves the container
- * moves the node with it. Offsets rather than a stored corner because
- * collaborators' deltas merge field by field: two offsets into one container
- * still describe a point in it, where one peer's `x` against another's corner
- * would not.
+ * A node the user dragged. `x`/`y` are where it was drawn. `dx`/`dy` are the same point
+ * measured from the `pinOrigin` of its container `parent`, and win while the node is still
+ * in it, so the node follows its container. Offsets rather than a stored corner, because
+ * collaborators' deltas merge field by field.
  */
 export interface StoredPosition {
   x: number;
@@ -897,14 +837,11 @@ export interface DiagramOverrides {
   stickies?: Record<string, StickyNote>;
   strokes?: Record<string, InkStroke>;
   /**
-   * Node ids the user removed from this diagram's view. Stored UNEXPANDED —
-   * the ids actually deleted, not the CONTAINS cascade they imply, which
-   * `resolveDeletedIds` computes at read time so the deletion tracks a
-   * container whose membership changed on re-parse.
+   * Node ids the user removed from this diagram's view. Stored unexpanded:
+   * `resolveDeletedIds` works out the CONTAINS cascade at read time, so the deletion
+   * follows a container whose membership changed on re-parse.
    *
-   * Optional, like `stickies`: absence round-trips as absence rather than
-   * materializing `[]`, and every existing empty-overrides literal in the
-   * codebase keeps compiling.
+   * Optional, so absence round-trips as absence.
    */
   deletedNodes?: string[];
 }

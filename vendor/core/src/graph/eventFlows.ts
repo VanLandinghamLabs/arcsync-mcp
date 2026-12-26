@@ -5,9 +5,19 @@ import {
 } from "./eventFlows/aws.js";
 import { deriveFromEventGridSubscription, deriveFromServiceBusRule } from "./eventFlows/azure.js";
 import type { DeriveContext, DerivedEvent, Deriver } from "./eventFlows/context.js";
-import { buildNeighborIndex, soleNeighborOfType } from "./eventFlows/context.js";
+import {
+  buildNeighborIndex,
+  buildOutgoingIndex,
+  soleNeighborOfType,
+} from "./eventFlows/context.js";
 import { deriveFromEventarcTrigger, deriveFromPubsubSubscription } from "./eventFlows/gcp.js";
-import { resolveTfRef, scopedIdMatch, stringValues } from "./eventFlows/refs.js";
+import {
+  resolveTfRef,
+  scopedIdMatch,
+  scopedTfRef,
+  scopedTfRefsIn,
+  stringValues,
+} from "./eventFlows/refs.js";
 import { addTo, pushTo } from "./multimap.js";
 import type { ArchGraph, IacEngine, ResourceEdge, ResourceNode } from "./types.js";
 import { EdgeType, hasGraphArrays, ResourceType } from "./types.js";
@@ -44,15 +54,11 @@ function buildSchemaByTail(nodes: ResourceNode[]): Map<string, unknown> {
 }
 
 /**
- * Derived event node id. A multi-stack CFN bus/topic id carries its stack as
- * a `{Stack}/{Logical}` prefix — keep that prefix in front of `event:` so
- * groupByStack's id-prefix grouping puts the event in the bus's own stack
- * container instead of fabricating a phantom "event:{Stack}" one.
+ * Derived event node id. A multi-stack bus id is `{Stack}/{Logical}`; keep that prefix in
+ * front of `event:` so `groupByStack` puts the event in the bus's own stack.
  *
- * The event NAME (detail-type, filter value, etc.) is arbitrary user-IaC
- * text and may itself contain `/` — replace it (id only; `node.name` stays
- * verbatim) so it can't be mistaken for a stack-prefix separator by
- * groupByStack's id-prefix split.
+ * The event name is arbitrary user text, so a `/` in it is replaced (in the id only) or it
+ * would read as a stack separator.
  */
 function eventNodeId(busId: string | null, name: string): string {
   const safeName = name.replaceAll("/", ":");
@@ -114,10 +120,9 @@ interface ConsumeAttr {
 }
 
 /**
- * One event's reachable consume facts, plus which NODES produced each shape.
- *
- * The owner set is the part that matters for exclusivity: identical shapes
- * declared by different consumers are different answers, not a tie.
+ * One event's reachable consume facts, plus which nodes produced each shape. The owners
+ * matter: identical shapes declared by different consumers are different answers, not a
+ * tie.
  */
 interface CandidateSet {
   candidates: ConsumeAttr[];
@@ -125,12 +130,9 @@ interface CandidateSet {
 }
 
 /**
- * `attributes.consumes` per node id — payload shapes read off the handlers that
- * RECEIVE an event, keyed by the node that declares them.
- *
- * An event's fields are usually declared once, as a type on the consuming
- * handler, and never as a literal a publisher builds — so for most codebases
- * this is the only place the shape exists at all.
+ * `attributes.consumes` per node id: payload shapes read off the handlers that receive an
+ * event. In most codebases an event's fields are declared only there, as a type on the
+ * consuming handler.
  */
 function collectConsumeFacts(nodes: ResourceNode[]): Map<string, ConsumeAttr[]> {
   const byNode = new Map<string, ConsumeAttr[]>();
@@ -155,25 +157,12 @@ function collectConsumeFacts(nodes: ResourceNode[]): Map<string, ConsumeAttr[]> 
 }
 
 /**
- * Every consume fact reachable from one event's targets, then ONE hop past any
- * target that declares nothing itself. That hop is what makes the common
- * delivery shape work: EventBridge -> SQS -> Lambda puts the queue in the
- * target slot, so the handler holding the type is never a direct target.
- * Bounded to one hop deliberately — further out, "reachable from this event"
- * stops meaning "handles this event".
+ * Every consume fact reachable from one event's targets, then one hop past any target that
+ * declares nothing itself. The hop covers EventBridge -> SQS -> Lambda, where the queue is
+ * the target.
  *
- * Two separate sets, not one. `counted` stops a node's facts being taken twice
- * when several targets reach it. `expanded` is kept SEPARATE from it so that a
- * sibling's hop can never suppress a target's own expansion — conflating the
- * two made a target that happened to neighbour ANOTHER target skip its
- * expansion, so the payload depended on the order the template listed its
- * targets in. `expanded` does no work of its own beyond that separation:
- * `targets` is a Set, so no target is visited twice and `expanded.has(target)`
- * is never true (see the note at the loop).
- *
- * `neighbors` is undirected, so a hop can land on a PRODUCER of the queue as
- * easily as a consumer of it. That is why the caller still has to check what a
- * fact claims rather than trusting reachability.
+ * `counted` stops a node's facts being taken twice. `neighbors` is undirected, so a hop can
+ * land on a producer of the queue, and the caller still has to check what a fact claims.
  */
 function consumerCandidatesFor(
   targets: Set<string>,
@@ -181,7 +170,6 @@ function consumerCandidatesFor(
   neighbors: Map<string, Set<string>>,
 ): CandidateSet {
   const counted = new Set<string>();
-  const expanded = new Set<string>();
   const out: ConsumeAttr[] = [];
   // Recorded BEFORE the content dedupe below. Two nodes declaring a
   // byte-identical shape collapse to one candidate, and an owner set built
@@ -202,22 +190,10 @@ function consumerCandidatesFor(
   };
   for (const target of targets) {
     if (take(target)) continue;
-    // KNOWN, pre-existing, and deliberately not fixed here: whether a
-    // fact-declaring target is also EXPANDED depends on where it sits in
-    // `Targets`, because a sibling's hop can count it first and make `take`
-    // return false. Skipping the expansion outright looks like the fix and is
-    // not: a handler TAGGED with this event's own name, one hop behind such a
-    // target, stops being a candidate, and a tag is the strongest signal here.
-    // Expanding every target instead is the promising direction, and is a far
-    // wider behaviour change than a payload-attribution fix should carry —
-    // roughly 27x the events touched, most of them LOSING a payload (measured
-    // with a throwaway fuzz harness over generated graphs — not checked in, so
-    // that figure is not re-derivable from this repo alone). Note it
-    // would not be `expanded` doing that work: `targets` is a Set, so each is
-    // visited once and `expanded.has(target)` is never true, here or under
-    // that variant.
-    if (expanded.has(target)) continue;
-    expanded.add(target);
+    // Known: whether a fact-declaring target is also expanded depends on its position in
+    // `Targets`, because a sibling's hop can count it first. Do not skip the expansion: a
+    // handler tagged with this event's name one hop behind such a target would stop being a
+    // candidate. Expanding every target makes many events lose their payload.
     for (const hop of neighbors.get(target) ?? []) take(hop);
   }
   // A handler annotated on both its const and its parameter reports one shape
@@ -235,14 +211,9 @@ function consumerCandidatesFor(
 }
 
 /**
- * Identity of a consume fact for counting purposes: its content, never the
- * object.
- *
- * Two handlers unpacking the same imported interface produce byte-identical
- * facts as DIFFERENT objects. Because candidates are deduped by content per
- * event, an identity-keyed count would see only whichever object happened to
- * survive that dedupe — so which event got labelled depended on edge iteration
- * order, and a shape both events reach could still label one of them.
+ * Identity of a consume fact for counting: its content, never the object. Two handlers
+ * unpacking the same interface produce equal facts as different objects, and an identity
+ * key would make the label depend on edge order.
  */
 function consumeKey(c: ConsumeAttr): string {
   return JSON.stringify([c.eventName ?? null, c.payloadShape]);
@@ -251,10 +222,8 @@ function consumeKey(c: ConsumeAttr): string {
 /**
  * Consumer-declared payloads per event node id.
  *
- * Resolved for every event at once rather than one at a time, because the
- * decisive question is global: an untagged shape reachable from TWO events
- * describes at most one of them, and nothing says which — so it must label
- * neither. Per-event resolution cannot see that and would label both.
+ * Resolved for every event at once: an untagged shape reachable from two events describes
+ * at most one of them, so it must label neither, and per-event resolution cannot see that.
  */
 function resolveConsumerPayloads(
   entries: Array<{ id: string; name: string; targets: Set<string> }>,
@@ -268,25 +237,14 @@ function resolveConsumerPayloads(
     ...entry,
     ...consumerCandidatesFor(entry.targets, consumeFacts, neighbors),
   }));
-  // How many events each declaring NODE is reachable from — not how many events
-  // reach its shape. "Reachable" is this traversal's sense: a target, or one hop
-  // from a target along an UNDIRECTED edge, so it can include a node that WRITES
-  // to the queue rather than one that reads from it.
-  //
-  // The two counts differ whenever a codebase declares one interface
-  // per handler and they happen to coincide: seven handlers each unpacking
-  // `{ eventId: string }`, each behind its own rule, are seven unambiguous
-  // answers, and counting by shape read them as one seven-way tie and refused
-  // all seven. Ambiguity is a NODE reachable from two events, which is exactly
-  // what this counts.
+  // How many events each declaring node is reachable from, not how many events reach its
+  // shape. Seven handlers that each unpack `{ eventId: string }` behind their own rule are
+  // seven clear answers; only one node reachable from two events is ambiguous.
   const eventsPerOwner = new Map<string, number>();
   for (const { ownersByKey } of found) {
-    // Dedupe per event so an owner declaring several shapes counts once. No
-    // test can observe this today and none pretends to: an owner appears under
-    // two keys only by declaring two distinct shapes, and any event reaching
-    // such an owner has >= 2 candidates and is refused at the `sole` check
-    // before this map is ever read. Kept because the invariant it maintains is
-    // the one the count is supposed to have.
+    // Dedupe per event, so an owner declaring several shapes counts once. No test can
+    // observe this: such an event has at least two candidates and the `sole` check refuses
+    // it first.
     const reached = new Set<string>();
     for (const owners of ownersByKey.values()) {
       for (const owner of owners) reached.add(owner);
@@ -298,40 +256,24 @@ function resolveConsumerPayloads(
 
   for (const { id, name, candidates, ownersByKey } of found) {
     const named = candidates.filter((c) => c.eventName === name);
-    // A tag naming this event wins outright, with no exclusivity count.
+    // A tag naming this event wins outright, with no exclusivity count. Two buses that both
+    // carry `OrderPlaced` are two entries, and a handler tagged `OrderPlaced` and reachable
+    // from both labels both, since the tag names the event type.
     //
-    // Note what that does and does not say. Entries are keyed
-    // `eventNodeId(bus, name)`, so a NAME is not unique — two buses each
-    // carrying detail-type `OrderPlaced` are two entries, and a handler
-    // reachable from both, tagged `OrderPlaced`, labels both. That is
-    // deliberate: the tag names the event TYPE, and both entries genuinely are
-    // that type. It is only wrong if two buses carry different versions of one
-    // type name, which no signal here can distinguish.
-    //
-    // Exactly one, so two contradictory tags naming this event fall through
-    // rather than the first winning. They then fail the sole-candidate check
-    // below on their own — `named` is a subset of `candidates`, so two of them
-    // means at least two candidates — which is why there is no separate
-    // `named.length > 1` guard here.
+    // Exactly one: two contradictory tags fall through and fail the sole-candidate check
+    // below.
     if (named.length === 1) {
       out.set(id, named[0].payloadShape);
       continue;
     }
     const sole = candidates.length === 1 ? candidates[0] : undefined;
     if (!sole) continue;
-    // Only an UNTAGGED sole shape can stand in. One naming a DIFFERENT event is
-    // describing something else, and reachability alone does not make it this
-    // event's payload.
+    // Only an untagged sole shape can stand in; one naming a different event describes
+    // something else.
     //
-    // This costs the case where an event's own name is synthetic — a rule
-    // matching on `source` alone is named "source: com.acme.orders", which no
-    // handler tags a type with, so its consumers' tags always "mismatch". That
-    // loss is deliberate. Gating on `attributes.detailType` to recover it is
-    // WRONG and was tried: only the two EventBridge rule derivations stamp it,
-    // so the gate reads as vacuously permissive for SNS, Pub/Sub, Eventarc,
-    // EventGrid and Service Bus, and re-opens the mislabelling for all of them.
-    // Recovering it properly needs the derivations to record whether an event's
-    // name IS an event type, which none of them does today.
+    // That gives up on a rule with a synthetic name ("source: com.acme.orders"), which no
+    // handler's tag matches. Do not gate on `attributes.detailType` to recover it: only the
+    // EventBridge derivations stamp it, so every other provider would be mislabelled.
     if (sole.eventName !== undefined) continue;
     // And every node that declared this shape for this event has to be reached
     // by THIS event alone. All of them, not just the one that survived the
@@ -346,13 +288,9 @@ function resolveConsumerPayloads(
       if (eventsPerOwner.get(owner) !== 1) exclusive = false;
     }
     if (!exclusive) continue;
-    // Known and accepted: this labels an event whose sole candidate came from a
-    // node the hop reached in the wrong direction — a Lambda that WRITES to the
-    // queue, carrying a shape for some other event. Counting by shape used to
-    // block a subset of those by accident, whenever a second event happened to
-    // declare the same shape; it never blocked the case where only one did. The
-    // guard against it is the hop itself, not the exclusivity count, and
-    // narrowing the hop to consumer-directed edges is the fix if it ever bites.
+    // Accepted: the hop can reach a Lambda that writes to the queue and carries a shape for
+    // some other event. Narrowing the hop to consumer-directed edges is the fix if it
+    // matters.
     out.set(id, sole.payloadShape);
   }
   return out;
@@ -384,13 +322,22 @@ function derivedProviderOf(busNode: ResourceNode | undefined): "aws" | "gcp" | "
   return "aws";
 }
 
+const isBus = (node: ResourceNode) => BUS_NODE_TYPES.has(node.type);
+
+/** The one bus a rule means by `ref`: the one its template names so, else the
+ * one whose card is titled so. A title may be a declared name instead, so it
+ * must not stand in the way of a real name. Null when two would do. */
+function busNamed(ref: string, buses: readonly ResourceNode[]): string | null {
+  const ownName = ({ attributes }: ResourceNode) => attributes.Name ?? attributes.name;
+  const named = buses.filter((bus) => ownName(bus) === ref);
+  const found = named.length > 0 ? named : buses.filter((bus) => bus.name === ref);
+  return found.length === 1 ? found[0].id : null;
+}
+
 /**
- * Resolve a publish fact's busRef to a node id: bare/owner-prefixed id match
- * first (accepted only when the matched node is bus/topic-typed — a busRef
- * colliding with an unrelated node's id, e.g. a Lambda, must not resolve),
- * then a unique name match among bus/topic-typed nodes. Two same-named buses
- * (or no match at all) resolve to null — the caller then falls back to
- * name-only join.
+ * Resolve a publish fact's busRef to a node id: a scoped id match first, accepted only when
+ * that node is a bus or topic, then a unique name match (`busNamed`). Two same-named buses,
+ * or no match, resolve to null, and the caller falls back to a name-only join.
  */
 function resolveBusRef(
   busRef: string,
@@ -403,14 +350,7 @@ function resolveBusRef(
     const idMatchNode = nodesById.get(idMatch);
     if (idMatchNode && BUS_NODE_TYPES.has(idMatchNode.type)) return idMatch;
   }
-  let match: string | null = null;
-  let count = 0;
-  for (const node of nodesById.values()) {
-    if (!BUS_NODE_TYPES.has(node.type) || node.name !== busRef) continue;
-    match = node.id;
-    count++;
-  }
-  return count === 1 ? match : null;
+  return busNamed(busRef, [...nodesById.values()].filter(isBus));
 }
 
 interface EventEntry {
@@ -452,51 +392,20 @@ function newEventEntry(
 }
 
 /**
- * Which engine a derived event belongs to. No IaC file declares one, so it
- * inherits: its bus's engine when the bus has one, else the single engine its
- * producers and consumers agree on. Left unset when they disagree, mirroring
- * `groupByEngine`'s own rule for a stack container whose children disagree —
- * an arbitrary pick would put the event in the wrong box, which is worse than
- * leaving it loose.
+ * Which engine a derived event belongs to: its bus's engine when the bus has one, else the
+ * single engine its producers and consumers agree on, else unset.
  *
- * This is the multi-ENGINE counterpart to the `{Stack}/` prefix `eventNodeId`
- * keeps for multi-stack CFN, and exists for the same reason: to land the event
- * in its neighbours' container. Load-bearing for layout, not cosmetic.
- * `groupByEngine` only sweeps nodes carrying `.engine`, so without this the
- * event is left parentless beside the engine containers; its edges then cross
- * a container boundary, which keeps that cluster compound rather than
- * extracted (mermaid's `extractor` skips a cluster with `externalConnections`),
- * and dagre's compound ordering cannot interleave a non-member into a
- * cluster's rank. The event is therefore exiled past the container's entire
- * width instead of sitting beside it — on the multi-engine graph that surfaced
- * this, 2,270px from the consumer it fed. That figure is one observation, not
- * an invariant; `layoutGraph.test.ts`'s own fixture is what actually holds the
- * geometry.
+ * `groupByEngine` only sweeps nodes with an `.engine`. Without one the event sits outside
+ * the engine containers, and dagre places it past the container's full width instead of
+ * beside its neighbours.
  *
- * The bus outranks the vote, and not only by symmetry with `eventNodeId`: the
- * two rules have to AGREE. A bus id carrying a stack prefix already puts the
- * event in that bus's stack container via `groupByStack`, and `groupByEngine`
- * then infers that container's engine from its children. A consumers-first
- * rule could hand the event an engine its stack siblings disagree with, which
- * drives that inference to `null` and orphans the whole stack container from
- * every engine box. Deciding both from the same bus makes that unreachable.
+ * The bus outranks the vote because the bus id's stack prefix already puts the event in
+ * that stack. A different engine from the vote would make the stack's children disagree,
+ * and `groupByEngine` would then leave the whole stack out of every engine box.
  *
- * Ignores a neighbour with no `engine` of its own rather than treating it as a
- * disagreement: `engine` is only stamped on a multi-engine parse, and on one
- * of those every real node carries it, so an absent value means "not
- * applicable", never "a different engine".
- *
- * Skips `absorbed` ids, so the vote is taken over exactly the neighbours that
- * survive into the graph — the same set the emit loop below keeps. `absorbed`
- * and `targets` really do overlap: a second Service Bus rule on one
- * subscription reaches the first's `targets` via `consumersOf` while being
- * absorbed by its own derivation.
- *
- * Counting one is wrong in BOTH directions, which is why the filter is not
- * merely tidiness. As the only engine-carrying voter it supplies the stamp
- * outright, branding the event with a node this same pass deletes. Alongside a
- * surviving voter of a DIFFERENT engine it instead vetoes the one that is
- * there, and a well-formed event silently loses its container.
+ * A neighbour with no `engine` is ignored, not a disagreement. `absorbed` ids are skipped,
+ * because this pass deletes them: one could brand the event with a removed node's engine or
+ * veto a real one.
  */
 function resolveEventEngine(
   entry: EventEntry,
@@ -556,20 +465,78 @@ function deriverFor(resourceType: unknown): Deriver | undefined {
     : undefined;
 }
 
+/** Resource types an `aws_cloudwatch_event_target` references that are never what it invokes. */
+const NON_TARGET_TYPES = new Set([ResourceType.IAM_ROLE, ResourceType.EVENTBRIDGE_RULE]);
+
+/** An `arn` the parser may have followed into another module: a `var.*` or `module.*` reference. */
+const THROUGH_MODULE = /\$\{\s*(?:var|module)\./;
+
+/** A reference this pass cannot follow but the parser did: a variable, module output or local. */
+const INDIRECT = /\$\{\s*(?:var|module|local)\./;
+
 /**
- * Display-time pass: lift EventBridge rule patterns, SNS subscription filter
- * policies, GCP Pub/Sub subscription filters, GCP Eventarc trigger matching
- * criteria, Azure Event Grid subscription event types, and Azure Service Bus
- * subscription-rule filters into first-class event nodes. One node per event
- * type per bus/topic; the
- * rule/subscription plumbing node is absorbed and its edges replaced by
- * bus/topic -> event -> consumer EVENT_FLOW edges.
- * Pure; returns the input unchanged when nothing is derivable.
+ * Target attributes whose indirect values do not stop the fallback: the rule, role and bus
+ * are taken out below, and the rest are not resources. Any other attribute (`depends_on`, a
+ * DLQ, an input) can reach another resource through a module just as `arn` does.
+ */
+const ACCOUNTED_FOR = new Set([
+  "rule",
+  "role_arn",
+  "event_bus_name",
+  "count",
+  "for_each",
+  "target_id",
+  "input_path",
+  "retry_policy",
+  "region",
+  "force_destroy",
+]);
+
+/**
+ * What a Terraform `aws_cloudwatch_event_target` invokes: its `arn` when that names a node
+ * directly. When it is a `var.*` or a `module.*` output, the references the target itself
+ * makes, minus the rule, its bus, the role and whatever its other attributes name directly.
+ * One left is the target. Two left, or another indirect attribute (`ACCOUNTED_FOR`), and
+ * nothing is guessed. A literal ARN names something outside the upload.
+ */
+function tfTargetIds(
+  target: ResourceNode,
+  ruleId: string,
+  nodeIds: Set<string>,
+  outRefs: Map<string, Set<string>>,
+  nodesById: Map<string, ResourceNode>,
+): string[] {
+  const { arn, ...rest } = target.attributes;
+  const direct = scopedTfRef(arn, target.id, nodeIds);
+  if (direct) return [direct];
+  if (typeof arn !== "string" || !THROUGH_MODULE.test(arn)) return [];
+  const others = Object.entries(rest).filter(([key]) => !ACCOUNTED_FOR.has(key));
+  if (INDIRECT.test(JSON.stringify(others))) return [];
+  const excluded = scopedTfRefsIn(rest, target.id, nodeIds);
+  excluded.add(ruleId);
+  // A bus a module passes in reaches the rule too, through the same variable.
+  for (const id of outRefs.get(ruleId) ?? []) {
+    if (nodesById.get(id)?.type === ResourceType.EVENTBRIDGE_BUS) excluded.add(id);
+  }
+  const left = [...(outRefs.get(target.id) ?? [])].filter((id) => {
+    const type = nodesById.get(id)?.type;
+    return !excluded.has(id) && !(type && NON_TARGET_TYPES.has(type));
+  });
+  return left.length === 1 ? left : [];
+}
+
+/**
+ * Display-time pass: lift EventBridge patterns, SNS filter policies, Pub/Sub filters,
+ * Eventarc criteria, Event Grid event types and Service Bus rule filters into event nodes,
+ * one per event type per bus or topic. The rule or subscription node is absorbed, and its
+ * edges become bus -> event -> consumer EVENT_FLOW edges. Pure; returns the input unchanged
+ * when nothing is derivable.
  */
 export function extractEventFlows(graph: ArchGraph): ArchGraph {
   if (!hasGraphArrays(graph)) return graph;
   const nodeIds = new Set(graph.nodes.map((n) => n.id));
   const neighbors = buildNeighborIndex(graph.edges);
+  const outRefs = buildOutgoingIndex(graph.edges);
   const containsParent = new Map<string, string>();
   for (const e of graph.edges) {
     if (e.type === EdgeType.CONTAINS) containsParent.set(e.target, e.source);
@@ -590,11 +557,7 @@ export function extractEventFlows(graph: ArchGraph): ArchGraph {
       pubsubTopics.set(node.id, node.id);
     }
   }
-  const eventBuses = new Map<string, string | null>();
-  for (const node of graph.nodes) {
-    if (node.type !== ResourceType.EVENTBRIDGE_BUS) continue;
-    eventBuses.set(node.name, eventBuses.has(node.name) ? null : node.id);
-  }
+  const eventBuses = graph.nodes.filter((n) => n.type === ResourceType.EVENTBRIDGE_BUS);
   const derived: DerivedEvent[] = [];
 
   const targetsByRule = new Map<string, { targetIds: string[]; absorbedIds: string[] }>();
@@ -608,12 +571,13 @@ export function extractEventFlows(graph: ArchGraph): ArchGraph {
   };
   for (const node of graph.nodes) {
     if (node.resourceType === "aws_cloudwatch_event_target") {
-      const ruleId = resolveTfRef(node.attributes.rule);
-      const targetId = resolveTfRef(node.attributes.arn);
+      const ruleId =
+        scopedTfRef(node.attributes.rule, node.id, nodeIds) ??
+        soleNeighborOfType(node.id, ResourceType.EVENTBRIDGE_RULE, neighbors, nodesById);
       if (!ruleId) continue;
       const entry = ruleEntry(ruleId);
       entry.absorbedIds.push(node.id);
-      if (targetId && nodeIds.has(targetId)) entry.targetIds.push(targetId);
+      entry.targetIds.push(...tfTargetIds(node, ruleId, nodeIds, outRefs, nodesById));
     }
     if (node.resourceType === "aws:cloudwatch/eventTarget:EventTarget") {
       const ruleId = soleNeighborOfType(
@@ -640,7 +604,7 @@ export function extractEventFlows(graph: ArchGraph): ArchGraph {
     neighbors,
     nodesById,
     targetsByRule,
-    eventBuses,
+    eventBusNamed: (name) => busNamed(name, eventBuses),
     pubsubTopics,
     containsParent,
     subTopicOf,
@@ -656,12 +620,22 @@ export function extractEventFlows(graph: ArchGraph): ArchGraph {
   const schemaByTail = buildSchemaByTail(graph.nodes);
   const consumeFacts = collectConsumeFacts(graph.nodes);
 
+  const emittersByType = new Map<ResourceType, string[]>();
+  const emittersOf = (type: ResourceType): string[] => {
+    let ids = emittersByType.get(type);
+    if (!ids) {
+      ids = graph.nodes.filter((n) => n.type === type).map((n) => n.id);
+      emittersByType.set(type, ids);
+    }
+    return ids;
+  };
+
   // Merge by event node id; absorb plumbing nodes.
   const events = new Map<string, EventEntry>();
   const absorbed = new Set<string>();
   for (const d of derived) {
     for (const id of d.absorbedIds) absorbed.add(id);
-    const eventId = eventNodeId(d.busId, d.name);
+    const eventId = eventNodeId(d.busId, d.idName ?? d.name);
     let entry = events.get(eventId);
     if (!entry) {
       // First derivation for this event id decides the provider.
@@ -679,9 +653,7 @@ export function extractEventFlows(graph: ArchGraph): ArchGraph {
     for (const source of sources) {
       const emitterType = AWS_SOURCE_EMITTERS.get(source);
       if (!emitterType) continue;
-      for (const n of graph.nodes) {
-        if (n.type === emitterType) entry.emitterIds.add(n.id);
-      }
+      for (const id of emittersOf(emitterType)) entry.emitterIds.add(id);
     }
   }
 
@@ -691,15 +663,12 @@ export function extractEventFlows(graph: ArchGraph): ArchGraph {
   const indexByName = (e: EventEntry) => pushTo(sameName, e.node.name, e);
   for (const e of events.values()) indexByName(e);
 
-  // Producer pass: join publish facts to existing (consumer- or
-  // producer-derived) events by bus+name, or by name alone when the busRef
-  // is absent/unresolved and exactly one same-named event exists. No match
-  // creates an "unconsumed" event; a name-ambiguous busless fact derives
-  // nothing rather than guessing which event it feeds.
-  // Stable partition: resolve bus-refs up front and process bus-resolved
-  // facts first, so a same-named busless fact's single-candidate scan (below)
-  // finds the bus-keyed entry instead of creating a second "event:default:"
-  // one. Keying rules are unchanged — only processing order.
+  // Producer pass: join publish facts to existing events by bus and name, or by name alone
+  // when the busRef is absent or unresolved and exactly one event has that name. No match
+  // creates an "unconsumed" event; an ambiguous name derives nothing.
+  //
+  // Bus-resolved facts go first, so a busless fact with the same name finds the bus-keyed
+  // entry instead of creating a second "event:default:" one.
   const withResolvedBus = publishFacts.map((fact) => ({
     fact,
     resolvedBusId: fact.busRef ? resolveBusRef(fact.busRef, fact.fnId, nodeIds, nodesById) : null,

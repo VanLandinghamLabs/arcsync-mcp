@@ -126,10 +126,6 @@ export function decodeDataModel(node: ResourceNode): DataModel | undefined {
   return model;
 }
 
-export function isExpandableDataStore(node: ResourceNode): boolean {
-  return decodeDataModel(node) !== undefined;
-}
-
 const CARDINALITY_GLYPH: Record<Cardinality, string> = {
   one: "1",
   "zero-or-one": "0..1",

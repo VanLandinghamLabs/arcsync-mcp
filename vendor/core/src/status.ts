@@ -21,11 +21,11 @@ export const ALL_ERROR_CODES = [
   "CLONE_FAILED",
   /** The requested branch does not exist in the repository. */
   "BRANCH_NOT_FOUND",
-  /** The builder ran out of its own disk materializing the repository — the
-   * sandbox Lambda's 10 GiB `/tmp`, shared by the working tree, every
-   * toolchain cache and `cdk.out`. OUR capacity, not the user's repository, so
-   * it is triageable: as CLONE_FAILED it would be silent, and a builder that
-   * has started failing on large repos is exactly what has to be heard. */
+  /**
+   * The builder ran out of its own disk (the sandbox Lambda's 10 GiB `/tmp`) materializing
+   * the repository. Our capacity, not the user's repository, so it is triageable;
+   * CLONE_FAILED would be silent.
+   */
   "CHECKOUT_DISK_FULL",
   "NO_IAC_FILES",
   "NPM_INSTALL_FAILED",
@@ -47,11 +47,11 @@ export const ALL_ERROR_CODES = [
    * stage and the parser will read. A refusal of the project's own output. */
   "CDK_TEMPLATES_TOO_LARGE",
   "UNKNOWN_CDK_LANGUAGE",
-  /** A Pulumi project whose language we could not name: `Pulumi.yaml` declares
-   * a `runtime` we have no builder for (`hcl`), or declares none at all and
-   * carries no manifest. Deliberately NOT the CDK code — routing a Pulumi
-   * project through `UNKNOWN_CDK_LANGUAGE` filed it against us as "a CDK
-   * project we mis-parsed" when nothing about it was CDK (#1410). */
+  /**
+   * A Pulumi project whose language we could not name: `Pulumi.yaml` declares a `runtime`
+   * we have no builder for, or none and there is no manifest. Separate from
+   * `UNKNOWN_CDK_LANGUAGE`, which files it as a CDK project we mis-parsed (#1410).
+   */
   "UNKNOWN_PULUMI_LANGUAGE",
   "BUILDER_INVOKE_FAILED",
   /** The sandbox NAT, started on demand (#1160), never forwarded within the
@@ -223,17 +223,11 @@ export function isTriageableParseFailure(code: string): boolean {
 }
 
 /**
- * Refusals where the platform declined to run, so the repository is not at
- * fault — the account's own budget (DIAGRAM_LIMIT even parsed fine), or
- * capacity (BUILDER_CAPACITY_EXCEEDED never started a build). They must be
- * excluded wherever a failure is counted against the user.
+ * Refusals where the platform declined to run: the account's budget, or capacity. They must
+ * be excluded wherever a failure is counted against the user.
  *
- * Load-bearing for the #231 consecutive-failure cap: three of these in a month
- * would otherwise block the repo for 24h with `REPARSE_LIMIT`, punishing a
- * metered user a second time, and that block survives both a month rollover
- * and an upgrade to Pro. BUILDER_CAPACITY_EXCEEDED belongs here for a second
- * reason: its message tells the user to retry, and the retry must not be the
- * thing that trips the block.
+ * The #231 consecutive-failure cap relies on this. Otherwise three in a month block the
+ * repo for 24h with `REPARSE_LIMIT`, and BUILDER_CAPACITY_EXCEEDED tells the user to retry.
  */
 export const QUOTA_REFUSAL_FAILURES = [
   "SYNTH_QUOTA_EXCEEDED",
@@ -252,16 +246,10 @@ export function isQuotaRefusal(code: string | undefined): boolean {
 }
 
 /**
- * Why an automatic drift-refresh was skipped, as stamped on a LIBRARY# pointer's
- * `refreshBlocked` by the GitHub webhook. Every one of these has to be explained
- * in the SPA, so the union lives here rather than in the backend: the Library's
- * copy map is typed `Record<RefreshBlockedCode, string>`, which turns a newly
- * stamped code into a build failure instead of an empty tooltip (#1069).
- *
- * The backend half of that contract is
- * `MarkLibraryEntryRefreshBlockedArgs.errorCode` (`lib/libraryStore.ts`),
- * typed to this union — so a refusal code cannot be stamped before it is listed
- * here, and cannot be listed here without copy.
+ * Why an automatic drift-refresh was skipped, as the GitHub webhook stamps it on a LIBRARY#
+ * pointer's `refreshBlocked`. Here so both sides share it: the SPA's copy map is a
+ * `Record<RefreshBlockedCode, string>`, and `MarkLibraryEntryRefreshBlockedArgs.errorCode`
+ * takes this type, so a new code fails the build until it has copy (#1069).
  */
 export const REFRESH_BLOCKED_CODES = [
   /** Auto-refresh on merge is Pro-only; free installs run the GitHub Action. */

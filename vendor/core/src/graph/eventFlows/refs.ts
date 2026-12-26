@@ -58,6 +58,29 @@ export function resolveTfRef(value: unknown): string | null {
   return m ? m[1] : null;
 }
 
+/**
+ * Resolve a TF reference to an existing node id: like `resolveTfRef`, but an
+ * index (`aws_x.y[each.key].name`) may follow the label, and the id is retried
+ * under the owning node's module-folder prefix (`api/aws_x.y`), which
+ * `mergeTerraformModules` adds once more than one folder declares resources.
+ */
+export function scopedTfRef(value: unknown, ownerId: string, nodeIds: Set<string>): string | null {
+  if (typeof value !== "string") return null;
+  const m = value.match(/\$\{([a-z0-9_]+\.[A-Za-z0-9_-]+)[.[]/);
+  return m ? scopedIdMatch(m[1], ownerId, nodeIds) : null;
+}
+
+/** Every node id a TF value names anywhere inside it, prefix- and index-tolerant like `scopedTfRef`. */
+export function scopedTfRefsIn(value: unknown, ownerId: string, nodeIds: Set<string>): Set<string> {
+  const found = new Set<string>();
+  const text = JSON.stringify(value ?? null);
+  for (const m of text.matchAll(/\$\{([a-z0-9_]+\.[A-Za-z0-9_-]+)[.[}]/g)) {
+    const id = scopedIdMatch(m[1], ownerId, nodeIds);
+    if (id) found.add(id);
+  }
+  return found;
+}
+
 /** Parse an event pattern that may be a CFN object or a Terraform JSON string. */
 export function parsePattern(raw: unknown): Record<string, unknown> | null {
   if (raw != null && typeof raw === "object" && !Array.isArray(raw)) {

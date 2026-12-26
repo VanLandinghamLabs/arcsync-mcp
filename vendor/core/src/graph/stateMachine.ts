@@ -1,10 +1,8 @@
 import { asRecord } from "../isRecord.js";
 import { flattenDefinition, flattenEmbeddedRefs, REF_MARKER } from "./aslFlatten.js";
-import { containsReferenceToken } from "./routeTable.js";
+import { referenceTokenLookup } from "./routeTable.js";
 import type { ArchGraph, AslTransitionKind, ResourceNode } from "./types.js";
 import { ResourceType } from "./types.js";
-
-export type { AslTransitionKind };
 
 /** Nesting levels of Map/Parallel materialised before deeper levels collapse
  * into a single labelled box. Three covers a Map whose iterator contains a
@@ -111,16 +109,13 @@ export interface StateMachineGraph {
 
 type Resolver = (ref: string) => string | undefined;
 
-/** A Task's target lives under `Parameters` (JSONPath) or `Arguments`
- * (JSONata). Checking only one loses every Task link in JSONata machines.
- * Also called for `Map` (see its caller in `parseAsl`): `ItemReader` is a Map
- * field, never a Task one, so this must run for both kinds or a Distributed
- * Map's S3 source never resolves.
+/**
+ * A Task's target lives under `Parameters` (JSONPath) or `Arguments` (JSONata). Also called
+ * for `Map`, whose `ItemReader` holds a Distributed Map's S3 source.
  *
- * The dynamic `.$` spellings (`"FunctionName.$": "$.fnArn"`) are deliberately
- * NOT read: by ASL's own rules that value is a JSONPath into runtime execution
- * state, never a name or an ARN, so resolving it against graph node ids could
- * only ever succeed by accident. */
+ * The dynamic `.$` spellings (`"FunctionName.$": "$.fnArn"`) are not read: that value is a
+ * JSONPath into runtime state, never a name or an ARN.
+ */
 function targetOf(state: Record<string, unknown>, resolve: Resolver): string | undefined {
   for (const key of ["Parameters", "Arguments"]) {
     const bag = asRecord(state[key]);
@@ -136,11 +131,11 @@ function targetOf(state: Record<string, unknown>, resolve: Resolver): string | u
   return undefined;
 }
 
-/** Marks an optimised service integration ARN, whose final segment is the verb
- * (`arn:aws:states:::lambda:invoke.sync`). A bare resource ARN
- * (`arn:aws:lambda:us-east-1:1:function:Foo`) has no such marker and its final
- * segment is a resource name, which is why this is a prefix test and not a
- * `lastIndexOf(":")`. */
+/**
+ * Marks an optimised service integration ARN, whose final segment is the verb
+ * (`arn:aws:states:::lambda:invoke.sync`). A bare resource ARN has no such marker and ends
+ * in a resource name.
+ */
 const OPTIMISED_INTEGRATION = ":states:::";
 
 function integrationOf(state: Record<string, unknown>): string | undefined {
@@ -185,13 +180,10 @@ const COMPARATORS: ReadonlyArray<readonly [string, string]> = [
   ["Matches", "matches"],
 ];
 
-/** A compact, readable rendering of one Choice rule.
- *
- * Returns `undefined` for a composite (`And` / `Or` / `Not`) rather than
- * inventing a summary: the whole point of the label is that a reader can trust
- * it, and "the first of three ANDed conditions" is a wrong label, not a short
- * one. JSONata's `Condition` is a boolean expression already written for a
- * human, so it passes through as-is.
+/**
+ * A compact rendering of one Choice rule. `undefined` for a composite (`And` / `Or` /
+ * `Not`), since the first of three conditions is a wrong label, not a short one. JSONata's
+ * `Condition` passes through as-is.
  */
 function choiceLabelOf(rule: Record<string, unknown>): string | undefined {
   if (typeof rule.Condition === "string") return rule.Condition;
@@ -200,12 +192,8 @@ function choiceLabelOf(rule: Record<string, unknown>): string | undefined {
 
   for (const key of Object.keys(rule)) {
     if (key === "Variable" || key === "Next" || key === "Comment") continue;
-    // A `…Path` operator compares against another reference rather than a
-    // literal; the symbol is the same either way. The OPERAND deliberately
-    // keeps its `$.` while the variable loses one: `x >= $.y` says the right
-    // side is a reference, where `x >= y` would read as a literal — the same
-    // "a wrong label, not a short one" argument this function makes about
-    // composites below.
+    // A `…Path` operator compares against another reference; the symbol is the same. The
+    // operand keeps its `$.` so `x >= $.y` does not read as a literal.
     const op = key.endsWith("Path") ? key.slice(0, -"Path".length) : key;
     if (op.startsWith("Is")) {
       // IsPresent / IsNull / IsNumeric / … are unary predicates whose operand
@@ -317,12 +305,10 @@ function childrenOf(
 /**
  * Parses an ASL definition into an engine-independent graph.
  *
- * Returns `undefined` for anything it cannot represent faithfully — an unknown
- * state type, a transition naming a state that does not exist, a Map or
- * Parallel whose body will not parse, or nesting past {@link ASL_DEPTH_CAP}.
- * AWS has extended ASL before (Distributed Map, JSONata, Variables all
- * post-date the original spec), so an unrecognised `Type` must land here
- * rather than throw or silently drop the state.
+ * Returns `undefined` for anything it cannot represent faithfully: an unknown state type, a
+ * transition to a missing state, a Map or Parallel whose body will not parse, or nesting
+ * past {@link ASL_DEPTH_CAP}. AWS extends ASL, so an unknown `Type` must land here rather
+ * than throw or drop the state.
  */
 export function parseAsl(
   definition: unknown,
@@ -387,43 +373,36 @@ export function parseAsl(
   return { startAt, states };
 }
 
-/** Attribute keys carrying an ASL definition, in the order they are tried.
- * `Definition` is a native object needing no Fn::Join-style string assembly,
- * though its leaf values can still be raw intrinsics; `DefinitionString`
- * (CFN/CDK) is an intrinsic tree built as text; `definition` is Terraform's
- * spelling, already resolved when the graph came from a plan. */
+/**
+ * Attribute keys carrying an ASL definition, in the order they are tried. `Definition` is a
+ * native object whose leaves can still be intrinsics; `DefinitionString` (CFN/CDK) is an
+ * intrinsic tree built as text; `definition` is Terraform's spelling.
+ */
 const DEFINITION_KEYS = ["Definition", "DefinitionString", "definition"] as const;
 
 /**
- * Decodes a state machine node's ASL definition, resolving Task targets to real
- * graph node ids.
+ * Decodes a state machine node's ASL definition, resolving Task targets to real graph node
+ * ids.
  *
- * Returns `undefined` whenever the definition cannot be read faithfully — an
- * S3-hosted definition, a marker collision, or anything `parseAsl` rejects.
- * Callers render the collapsed box.
+ * Returns `undefined` whenever the definition cannot be read faithfully (S3-hosted, a
+ * marker collision, anything `parseAsl` rejects), and callers draw the collapsed box.
  *
- * A Terraform `definition` now arrives in both shapes. `jsonencode({...})` over
- * a literal is decoded at parse time and reaches the native-object branch below,
- * which is what this whole path exists for; `jsonencode(local.definition)` and
- * friends cannot be decoded, so they stay the interpolated blob hcl2json
- * produced, fail `JSON.parse`, and still collapse. So does any graph stored
- * before the decode shipped.
+ * A Terraform `jsonencode({...})` over a literal arrives decoded, as a native object.
+ * `jsonencode(local.definition)` stays a string, fails `JSON.parse` and collapses, as does
+ * a graph stored before the decode shipped.
  */
 export function decodeStateMachine(
   node: ResourceNode,
   graph: Pick<ArchGraph, "nodes">,
 ): StateMachineGraph | undefined {
+  let lookup: ((logicalId: string) => string | undefined) | undefined;
   for (const key of DEFINITION_KEYS) {
     const raw = node.attributes[key];
     if (raw === undefined) continue;
 
-    // A native object needs no Fn::Join-style string assembly, but its leaf
-    // values can still be raw intrinsics — hand-authored ASL commonly writes
-    // a Task's Parameters.FunctionName as a bare Fn::GetAtt rather than
-    // paying DefinitionString's escaping cost — so walk it for embedded refs
-    // instead of assuming every value is already a plain string. Anything
-    // else goes through the intrinsic flattener, which also rejects marker
-    // collisions.
+    // A native object's leaves can still be raw intrinsics (a Task's `FunctionName` as a
+    // bare Fn::GetAtt), so walk it for embedded refs. Anything else goes through the
+    // intrinsic flattener, which also rejects marker collisions.
     let json: string;
     let refs: string[];
     if (typeof raw === "object" && raw !== null && !("Fn::Join" in raw) && !("Fn::Sub" in raw)) {
@@ -447,26 +426,14 @@ export function decodeStateMachine(
     }
 
     const resolve = (value: string): string | undefined => {
-      // `targetNodeId` is singular by design, so a field embedding more than
-      // one marker (e.g. an Fn::Sub template naming two resources in the same
-      // string) has no single correct target either way. No `g` flag here is
-      // deliberate: take the first marker and resolve deterministically to
-      // it, rather than drop a link that is probably right.
+      // `targetNodeId` is singular, so a field naming two resources has no single correct
+      // target. Deliberately no `g` flag: take the first rather than drop a link that is
+      // probably right.
       const marker = value.match(new RegExp(`${REF_MARKER}(\\d+)__`));
       const logicalId = marker ? refs[Number(marker[1])] : value;
       if (logicalId === undefined) return undefined;
-      const candidates = graph.nodes.filter((candidate) => candidate.id !== node.id);
-      // Precedence passes, not one first-match loop: a Terraform node's name is
-      // its bare block label, so `aws_dynamodb_table.orders` would otherwise
-      // claim `${aws_lambda_function.orders.arn}` just by sorting first (#2106).
-      const byId =
-        candidates.find((candidate) => candidate.id === logicalId) ??
-        candidates.find((candidate) => containsReferenceToken(logicalId, candidate.id));
-      if (byId) return byId.id;
-      const byName = candidates.filter((candidate) =>
-        containsReferenceToken(logicalId, candidate.name),
-      );
-      return byName.length === 1 ? byName[0].id : undefined;
+      lookup ??= referenceTokenLookup(graph.nodes, node.id);
+      return lookup(logicalId);
     };
 
     const decoded = parseAsl(parsed, resolve);
@@ -478,13 +445,11 @@ export function decodeStateMachine(
 const authoredDecodable = new WeakMap<ResourceNode, boolean>();
 
 /**
- * Whether the canvas may expand `node` into its ASL states. Every Step
- * Functions machine qualifies, as before (an undecodable one still collapses
- * at draw time). Any other node qualifies only when an author marked it
- * `attributes.authored === true` AND its definition decodes, so it keeps its
- * own type and icon; the marker keeps an IaC resource that merely has a
- * `definition` attribute out. Memoised per node object because the canvas
- * asks on every LOD flip.
+ * Whether the canvas may expand `node` into its ASL states. Every Step Functions machine
+ * qualifies (an undecodable one collapses at draw time). Any other node qualifies only when
+ * it is marked `attributes.authored === true` and its definition decodes, which keeps out a
+ * resource that merely has a `definition` attribute. Memoised, because the canvas asks on
+ * every LOD flip.
  */
 export function isExpandableStateMachine(node: ResourceNode): boolean {
   if (node.type === ResourceType.SFN_STATE_MACHINE) return true;

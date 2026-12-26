@@ -70,8 +70,39 @@ export function nodeDescriptionEntry(
       if (value) return { key, value };
     }
   }
-  const value = configComment(attributes);
+  const value = configComment(attributes) ?? nestedDescription(attributes);
   return value ? { value } : undefined;
+}
+
+/**
+ * The descriptions a resource's nested documents carry, when it has none of
+ * its own: an ECR lifecycle policy describes each rule, three levels down at
+ * `policy.rules[i].description`, and the card has nothing else to say about
+ * it. A string holding a JSON document (a heredoc policy, CloudFormation's
+ * `LifecyclePolicyText`) is read as one. Distinct ones join in document order,
+ * so a two-rule policy reads as both rules. Four levels at most.
+ */
+function nestedDescription(attributes: Record<string, unknown>): string | undefined {
+  const found = new Set<string>();
+  const visit = (value: unknown, depth: number): void => {
+    if (depth > 4) return;
+    if (typeof value === "string") {
+      if (!/^\s*[[{]/.test(value)) return;
+      try {
+        visit(JSON.parse(value), depth);
+      } catch {}
+      return;
+    }
+    if (typeof value !== "object" || value === null) return;
+    for (const [key, inner] of Object.entries(value)) {
+      // A top-level description is the resource's own, read above.
+      if (depth && normalizeKey(key) === "description" && typeof inner === "string") {
+        if (inner.trim()) found.add(inner.trim());
+      } else visit(inner, depth + 1);
+    }
+  };
+  visit(attributes, 0);
+  return found.size ? [...found].join(" · ") : undefined;
 }
 
 export function nodeDescription(node: DescribedNode): string | undefined {

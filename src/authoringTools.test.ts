@@ -20,6 +20,7 @@ const stub = (handlers: {
       calls.push(`POST ${path} ${JSON.stringify(body)}`);
       return handlers.post?.(path, body) as T;
     },
+    put: () => Promise.reject(new Error("no authoring tool sends a PUT")),
   };
   return { ctx: { api, appUrl: "https://app.example.test" }, calls };
 };

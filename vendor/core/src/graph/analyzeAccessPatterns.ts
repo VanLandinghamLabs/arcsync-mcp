@@ -41,62 +41,7 @@ export function classifyIamActions(actions: string[]): AccessClassification | nu
   return combinedIamAccess(classifyIamAccess(actions));
 }
 
-const READ_COMMANDS = new Set([
-  "GetItemCommand",
-  "QueryCommand",
-  "ScanCommand",
-  "BatchGetItemCommand",
-  "GetCommand",
-  "GetObjectCommand",
-  "HeadObjectCommand",
-  "ListObjectsV2Command",
-  "ReceiveMessageCommand",
-  "GetRecordsCommand",
-]);
-
-const WRITE_COMMANDS = new Set([
-  "PutItemCommand",
-  "UpdateItemCommand",
-  "DeleteItemCommand",
-  "BatchWriteItemCommand",
-  "PutCommand",
-  "UpdateCommand",
-  "DeleteCommand",
-  "PutObjectCommand",
-  "DeleteObjectCommand",
-  "SendMessageCommand",
-  "SendMessageBatchCommand",
-  "PublishCommand",
-  "PutRecordCommand",
-  "PutRecordsCommand",
-  "PutRecordBatchCommand",
-  "PutEventsCommand",
-]);
-
-const READ_COMMAND_PATTERN = new RegExp(`\\b(?:${[...READ_COMMANDS].join("|")})\\b`);
-const WRITE_COMMAND_PATTERN = new RegExp(`\\b(?:${[...WRITE_COMMANDS].join("|")})\\b`);
-
-export function classifyLambdaSource(source: string): AccessClassification | null {
-  if (!source) return null;
-
-  const hasRead = READ_COMMAND_PATTERN.test(source);
-  const hasWrite = WRITE_COMMAND_PATTERN.test(source);
-
-  if (hasRead && hasWrite) return "read_write";
-  if (hasRead) return "read";
-  if (hasWrite) return "write";
-  return null;
-}
-
-function classificationToDirection(
-  classification: AccessClassification,
-  isDataStore: boolean,
-): EdgeDirection {
-  if (isDataStore) {
-    if (classification === "read") return "reverse";
-    if (classification === "write") return "forward";
-    return "bidirectional";
-  }
+function classificationToDirection(classification: AccessClassification): EdgeDirection {
   if (classification === "write") return "forward";
   if (classification === "read") return "reverse";
   return "bidirectional";
@@ -254,24 +199,15 @@ export function analyzeAccessPatterns(graph: ArchGraph): ArchGraph {
     const isMessaging = MESSAGING_TYPES.has(targetNode.type);
     if (!isDataStore && !isMessaging) return edge;
 
-    const sourceNode = nodeMap.get(edge.source);
-    const lambdaSource = sourceNode?.attributes.sourceCode as string | undefined;
-    if (lambdaSource) {
-      const codeClassification = classifyLambdaSource(lambdaSource);
-      if (codeClassification) {
-        return { ...edge, direction: classificationToDirection(codeClassification, isDataStore) };
-      }
-    }
-
     if (edge.label) {
       const labelClassification = classifyLabel(edge.label);
       if (labelClassification) {
-        return { ...edge, direction: classificationToDirection(labelClassification, isDataStore) };
+        return { ...edge, direction: classificationToDirection(labelClassification) };
       }
       const actions = edge.label.split(",").map((a) => a.trim());
       const iamClassification = classifyIamActions(actions);
       if (iamClassification) {
-        return { ...edge, direction: classificationToDirection(iamClassification, isDataStore) };
+        return { ...edge, direction: classificationToDirection(iamClassification) };
       }
     }
 

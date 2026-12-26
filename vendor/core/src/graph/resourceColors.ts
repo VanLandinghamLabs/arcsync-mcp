@@ -11,12 +11,12 @@ export interface NodeColors {
 /** One palette per `ResourceCategory`; `generic` draws `DEFAULT_COLOR`. */
 export const CATEGORY_COLORS: Readonly<Record<Exclude<ResourceCategory, "generic">, NodeColors>> = {
   networking: { bg: "#fed7aa", border: "#ea580c", darkBg: "#7c2d12", darkBorder: "#fb923c" },
-  compute: { bg: "#dbeafe", border: "#2563eb", darkBg: "#1e3a5f", darkBorder: "#60a5fa" },
+  compute: { bg: "#e0f2fe", border: "#0284c7", darkBg: "#0c4a6e", darkBorder: "#38bdf8" },
   storage: { bg: "#dcfce7", border: "#16a34a", darkBg: "#14532d", darkBorder: "#4ade80" },
   security: { bg: "#f3e8ff", border: "#9333ea", darkBg: "#3b0764", darkBorder: "#c084fc" },
-  messaging: { bg: "#fef3c7", border: "#d97706", darkBg: "#78350f", darkBorder: "#fbbf24" },
-  events: { bg: "#fce7f3", border: "#db2777", darkBg: "#831843", darkBorder: "#f472b6" },
-  infra: { bg: "#f8fafc", border: "#94a3b8", darkBg: "#1e293b", darkBorder: "#64748b" },
+  messaging: { bg: "#fef9c3", border: "#ca8a04", darkBg: "#5c4a06", darkBorder: "#facc15" },
+  events: { bg: "#fce7f3", border: "#db2777", darkBg: "#831843", darkBorder: "#ec4899" },
+  infra: { bg: "#fafaf9", border: "#a8a29e", darkBg: "#292524", darkBorder: "#a8a29e" },
 };
 
 export const DEFAULT_COLOR: NodeColors = {
@@ -45,7 +45,7 @@ export function colorsForType(resourceType: string): NodeColors {
  *
  * A `PROFILE` rail is the case that forces this: an instance profile is a
  * security resource folded onto a compute instance, and drawing its tag in the
- * instance's blue says the profile is compute. `DLQ`, `LOGS` and `ON FAIL` are
+ * instance's sky says the profile is compute. `DLQ`, `LOGS` and `ON FAIL` are
  * deliberately absent — a dead-letter queue is the same family as the queue it
  * folded onto, so its tag stays the card's own ink, which is what keeps a rail
  * reading as a continuation of the card rather than as a second thing.

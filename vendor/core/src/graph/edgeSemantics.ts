@@ -3,34 +3,21 @@ import { lookupByType } from "./typeLookup.js";
 import type { NetworkGlueKind, ResourceEdge, ResourceNode } from "./types.js";
 import { EdgeType, ResourceType } from "./types.js";
 
+export { isInferredEdge } from "./inferredEdge.js";
+
 /**
- * What a drawn edge *is*, as opposed to which way it points.
+ * What a drawn edge is, as opposed to which way it points.
  *
- * The four kinds are mutually exclusive and each one owns a complete visual
- * treatment — dash pattern, arrowhead shape, stroke weight and whether it may
- * animate. All four stay distinguishable with the animation dropped (reduced
- * motion, or a thumbnail, which never animates), which is what makes the drift
- * safe to switch off wholesale: the one kind that animates is also the only
- * dashed-and-headed one.
+ * The kinds are mutually exclusive, and each owns a dash pattern, arrowhead shape, stroke
+ * weight and whether it may animate. They stay distinguishable without the animation, for
+ * reduced motion and thumbnails. `sync` and `data` differ by the arrowhead alone, which
+ * matters before adding a fifth kind.
  *
- * Note what that does NOT claim. `sync` and `data` are separated by the
- * arrowhead alone — filled against open — so an export that flattened head
- * shapes would merge them. That is the design's own choice (the head is how it
- * distinguishes "something is called" from "something is read"), not an
- * oversight, but it is a single point of failure and worth knowing before
- * adding a fifth kind.
+ * `data` and `async` come from `DATA_STORE_TYPES` and `MESSAGING_TYPES`, which are
+ * AWS-only, so a GCP or Azure bucket write falls through to `sync`. Widening them also
+ * moves arrowheads, because `analyzeAccessPatterns` shares them.
  *
- * Scope: grants resolve on all three clouds (`GRANT_TYPES` carries the GCP and
- * Azure equivalents), but `data` and `async` are recognised through
- * `DATA_STORE_TYPES` and `MESSAGING_TYPES`, which are AWS-only today. So on a
- * GCP or Azure diagram a bucket write or a Pub/Sub hop falls through to `sync`.
- * Widening those two sets is the fix, and deliberately not done here: they are
- * shared with `analyzeAccessPatterns`' direction inference, so a change there
- * moves arrowheads on AWS diagrams too.
- *
- * `containment` is here for exhaustiveness only: both renderers skip
- * `EdgeType.CONTAINS` before they ever ask, because membership is drawn as the
- * container's own frame rather than as a line.
+ * `containment` is for exhaustiveness: both renderers skip CONTAINS edges before asking.
  */
 export type EdgeSemanticKind = "sync" | "async" | "data" | "grant" | "containment";
 
@@ -63,11 +50,8 @@ export const EDGE_KIND_STYLE: Record<EdgeSemanticKind, EdgeKindStyle> = {
 };
 
 /**
- * The open chevron's path, apex UP at angle 0 so it shares fabric's own
- * `Triangle` orientation and both renderers can aim either head with the same
- * `angle + 90`. Lives here, not in each renderer, because the two had already
- * drifted apart on the stroke weight the first time they were written
- * separately.
+ * The open chevron's path, apex up at angle 0, so it shares fabric's `Triangle` orientation
+ * and both renderers can aim either head with `angle + 90`.
  */
 export function openArrowheadPath(size: number): string {
   const h = size / 2;
@@ -90,29 +74,19 @@ export function openArrowheadWidth(size: number): number {
 }
 
 /**
- * Where a source-hue → target-hue stroke gradient starts and ends, for an edge
- * drawn along `points`.
+ * Where a source-hue to target-hue stroke gradient starts and ends, for an edge drawn along
+ * `points`.
  *
- * These are `pixels`-space coords measured from the polyline's own bounding-box
- * corner — the space fabric resolves a stroke gradient in, identically for a
- * `Line` and a `Path`. A caller MUST pair them with `gradientUnits: "pixels"`:
- * `"percentage"` is accepted without complaint and then draws nothing at all,
- * measured against fabric 7.4.0, which on the thumbnail renderer means an edge
- * silently vanishing from the PNG.
+ * Coordinates are pixels from the polyline's own bounding-box corner, the box over all
+ * points rather than the two endpoints, because that is what fabric measures against.
+ * Callers must pass `gradientUnits: "pixels"`: with `"percentage"` fabric draws nothing, so
+ * the edge vanishes.
  *
- * The origin is the box over ALL points, not over the two endpoints, because
- * that is the box fabric measures against once a waypoint sits outside them.
+ * On a curve the box comes from the waypoints, so the blend can be a few pixels out of
+ * phase.
  *
- * On a curve the box is taken from the waypoints rather than from the drawn
- * spline, which stays inside their hull, so the gradient's phase can be a few
- * pixels out on a bezier. Invisible in a two-stop blend, and what the blend
- * encodes — which category each END is — is still stated exactly.
- *
- * `null` when there is no line to lay a gradient along; the caller falls back
- * to a flat stroke. Lives here rather than in each renderer for the reason
- * `openArrowheadPath` does: two copies of geometry drift, and this half drifts
- * invisibly — a gradient whose origin has moved still renders a plausible edge
- * in both places.
+ * `null` when there is no line to lay a gradient along; the caller falls back to a flat
+ * stroke.
  */
 export function edgeGradientCoords(
   points: Array<{ x: number; y: number }>,
@@ -146,26 +120,13 @@ export const EDGE_DRIFT_DISTANCE = 10;
 export const GRANT_EDGE_COLOR = { light: "#9333ea", dark: "#c084fc" } as const;
 
 /**
- * Resource types that *hold* a permission rather than participate in a data or
- * control path. An edge touching one of these is a grant.
+ * Resource types that hold a permission rather than take part in a data or control path. An
+ * edge touching one is a grant. Security groups count, since an SG→service edge states what
+ * the service may accept.
  *
- * Security groups are here even though `resourceCategory` files them under
- * networking: an SG→service edge states what the service is allowed to accept,
- * which is the same claim an IAM role makes. The category drives the node's
- * own colour and the legend, and neither moves — only the edge is reclassified.
- *
- * MOST OF THIS SET NEVER REACHES A RENDERER. `displayFilter`'s `HIDDEN_TYPES`
- * strips the identity types — `IAM_ROLE`, `IAM_POLICY`, the GCP IAM bindings
- * and service accounts, `AZURE_ROLE_ASSIGNMENT`, `AZURE_USER_IDENTITY` — and
- * their incident edges at every display boundary (API reads, canvas, Mermaid,
- * thumbnail). So the grant kind is DRAWN only for the three types that survive
- * that filter: `EC2_SECURITY_GROUP`, `GCP_COMPUTE_FIREWALL` and `AZURE_NSG`.
- *
- * The identity entries are kept anyway, because this classifier is a pure
- * function callable on an unfiltered graph (the account export keeps those
- * nodes, and the browser specs set `.graph` directly). But anyone adding an
- * eleventh entry should check `HIDDEN_TYPES` first, or it will change nothing
- * anyone can see.
+ * `displayFilter`'s `HIDDEN_TYPES` strips the identity types at every display boundary, so
+ * grants are drawn only for `EC2_SECURITY_GROUP`, `GCP_COMPUTE_FIREWALL` and `AZURE_NSG`.
+ * The others stay because this classifier can also be called on an unfiltered graph.
  */
 const GRANT_TYPES = new Set<ResourceType>([
   ResourceType.IAM_ROLE,
@@ -183,16 +144,12 @@ const GRANT_TYPES = new Set<ResourceType>([
 ]);
 
 /**
- * The verb a `foldNetworkGlue`-minted edge carries, by the join it replaced.
+ * The verb a `foldNetworkGlue`-minted edge carries, by the join it replaced. Here rather
+ * than in the fold pass because both renderers import this module on the draw path, and it
+ * must not pull that pass in.
  *
- * Lives here rather than in the fold pass because this is the file that owns
- * the grammar, and because the dependency has to point this way: `edgeSemantics`
- * is imported by both renderers on the draw path, so importing the fold pass
- * back would pull it into every bundle that only wants to classify an edge.
- *
- * A route composes its destination onto `routes` at mint time (`routes
- * 0.0.0.0/0`) and carries the result on `ResourceEdge.label`; the bare word
- * here is what a route with no spelled-out destination falls back to.
+ * A route puts its destination on `ResourceEdge.label` (`routes 0.0.0.0/0`); the bare word
+ * is for a route without one.
  */
 export const FOLD_VERBS: Record<NetworkGlueKind, string> = {
   routeTableAssociation: "routes via",
@@ -212,19 +169,9 @@ const SOURCE_VERBS: Partial<Record<ResourceType, string>> = {
 };
 
 /**
- * Targets an edge can honestly be said to INVOKE.
- *
- * Narrower than the `compute` category, which also holds things an edge reaches
- * for reasons that are not calls. Every CLUSTER is excluded on one rule: an
- * edge to a cluster is a membership claim, not a call — `ECS_CLUSTER` and
- * `EKS_CLUSTER` alike, the latter because a node group or service referencing
- * its cluster is exactly the same shape. `ECS_TASK_DEFINITION` is
- * configuration, and `SFN_STATE` is a transition (labelling every one of them
- * would bury the state rail). Naming any of those "invokes" would assert a call
- * the graph never established.
- *
- * The three clouds are kept in step deliberately — an asymmetry here reads as a
- * missing entry rather than as a rule.
+ * Targets an edge can be said to invoke. Narrower than the `compute` category: an edge to a
+ * cluster is membership, a task definition is configuration, and an `SFN_STATE` is a
+ * transition. Keep the three clouds in step.
  */
 const INVOCABLE_TYPES = new Set<ResourceType>([
   ResourceType.LAMBDA_FUNCTION,
@@ -256,16 +203,15 @@ const QUERYABLE_TYPES = new Set<ResourceType>([
   ResourceType.OPENSEARCH_DOMAIN,
 ]);
 
+/** The label of the line `foldSupportingResources` draws from a watched card to
+ * the topic its alarms notify. */
+export const ALARM_LINE = "alarms";
+
 export interface EdgeSemantics {
   kind: EdgeSemanticKind;
   /**
-   * The relationship, named — `allows`, `publishes`, `writes`.
-   *
-   * Absent whenever the graph does not actually establish one. A generic
-   * reference between two resources we know nothing else about gets no verb
-   * rather than a filler like "references": the label's whole value is that it
-   * says something true, and a word that means "these are related somehow" is
-   * noise that reads as precision.
+   * The relationship, named: `allows`, `publishes`, `writes`. Absent when the graph does
+   * not establish one; never a filler such as "references".
    */
   verb?: string;
 }
@@ -304,15 +250,9 @@ function asyncVerb(
   }
 
   if (isBroker(target)) {
-    // `analyzeAccessPatterns` flips a consumer to `reverse` — a λ whose handler
-    // calls ReceiveMessage rather than SendMessage. It does not publish, so
-    // saying so would be false about what the code does.
-    //
-    // The verb stays MODEL-relative, i.e. its subject is `edge.source` (the λ),
-    // not the tail of the drawn arrow — the same convention `accessVerb` uses
-    // when it says "reads" on a store edge that direction has likewise
-    // flipped. Reading it against the arrowhead instead would want "triggers",
-    // which is what an AUTHORED queue→λ edge already gets below.
+    // `analyzeAccessPatterns` flips a consumer to `reverse`: a λ that calls ReceiveMessage
+    // does not publish. The verb's subject is `edge.source` (the λ), not the tail of the
+    // drawn arrow, as in `accessVerb`.
     return edge.direction === "reverse" ? "consumes" : "publishes";
   }
   if (isBroker(source)) return "triggers";
@@ -333,6 +273,7 @@ function syncVerb(
   // Above `SOURCE_VERBS`: a distribution's CSP `connect-src` edge is the pages
   // it serves calling the target, not the distribution forwarding to it.
   if (edge.viaProperty === "connect-src") return "calls";
+  if (edge.mayInvoke === false) return undefined;
   if (source) {
     const named = lookupByType(SOURCE_VERBS, source.type);
     if (named) return named;
@@ -343,19 +284,11 @@ function syncVerb(
 /**
  * Classify one edge into the drawn grammar.
  *
- * Endpoints are optional so a caller holding a partially-resolved graph can
- * still ask; a missing endpoint only ever costs precision, never correctness —
- * the edge falls back to `sync` with no verb, which is what an untyped edge
- * already renders as today.
+ * Endpoints are optional; a missing one falls back to `sync` with no verb.
  *
- * Grants are recognised from their ENDPOINTS, never from `EdgeType.IAM`.
- * Despite the name, that type does not mean "a permission": `cfnParser` mints
- * it for the DATA-ACCESS edges it derives from IAM policy statements — a
- * λ→DynamoDB edge labelled `reads`/`writes`/`reads/writes` (see
- * `extractPendingDataAccessEdges`, and `foldEcsTopology`'s note saying the same).
- * Treating it as a grant painted the single most informative edge in a
- * CloudFormation diagram as a headless purple permission line. It falls through
- * to the data branch below instead, where its label becomes the verb.
+ * Grants are recognised from their endpoints, never from `EdgeType.IAM`: `cfnParser` mints
+ * that type for the data-access edges it derives from IAM statements (a λ→DynamoDB edge
+ * labelled `reads`), which belong to the data branch below.
  */
 export function classifyEdgeSemantics(
   edge: ResourceEdge,
@@ -364,18 +297,11 @@ export function classifyEdgeSemantics(
 ): EdgeSemantics {
   if (edge.type === EdgeType.CONTAINS) return { kind: "containment" };
 
-  // FIRST, above every other branch. A folded edge is the one case where the
-  // relationship is KNOWN rather than inferred: `foldNetworkGlue` read a join
-  // resource that said, in the template's own words, what these two ends are to
-  // each other. Every branch below is a heuristic over endpoint types, and on
-  // this shape the heuristics are wrong — `PrivateRouteTable -> NatInstance`
-  // hits `INVOCABLE_TYPES` and reads "invokes", which a route table does not
-  // do.
+  // First, above every other branch: `foldNetworkGlue` read this relationship from the
+  // template, and the endpoint heuristics below would get it wrong.
   //
-  // The kind stays `sync`. These edges are structural rather than calls, but
-  // the grammar has no fifth kind and adding one costs the head-shape single
-  // point of failure this file's header documents. A `topology` kind, if it is
-  // ever wanted, should differ by DASH, not by head.
+  // The kind stays `sync`, because the grammar has no structural kind. If one is added, it
+  // should differ by dash, not by head.
   if (edge.viaFold) {
     return { kind: "sync", verb: edge.label ?? FOLD_VERBS[edge.viaFold] };
   }

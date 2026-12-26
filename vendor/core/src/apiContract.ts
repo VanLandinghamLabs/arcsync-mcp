@@ -4,6 +4,8 @@
  * `apiContract.guard.test.ts` fails on any runtime statement here, because
  * this module is imported by every Lambda and by the SPA's eager api chunk.
  */
+
+import type { Briefing } from "./graph/briefing.js";
 import type {
   ChangedNodeDetail,
   DeltaCounts,
@@ -365,6 +367,9 @@ export interface DiagramSettingsFields {
   repoKey: string | null;
   autoReparse: boolean | null;
   autoReparseSupported: boolean;
+  /** What an agent wrote about the diagram for the org that holds the repo,
+   * less anything the current parse no longer has. */
+  briefing: Briefing | null;
 }
 
 export interface CanonGraphReadBase extends DiagramSettingsFields {
@@ -534,6 +539,7 @@ export interface GraphReadView {
   repoKey?: string | null;
   autoReparse?: boolean | null;
   autoReparseSupported?: boolean;
+  briefing?: Briefing | null;
   repoInfo?: RepoInfo;
   thumbnailPreview?: ThumbnailPreview;
   delta?: DeltaEnvelope;

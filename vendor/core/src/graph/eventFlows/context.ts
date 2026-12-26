@@ -13,6 +13,11 @@ import { EdgeType, type ResourceType } from "../types.js";
 
 export interface DerivedEvent {
   name: string;
+  /**
+   * What the event node's id is built from when `name` alone would merge
+   * events that are not the same, as a dynamic one named by its rule's label.
+   */
+  idName?: string;
   busId: string | null;
   targets: string[];
   attributes: Record<string, unknown>;
@@ -27,7 +32,7 @@ export interface DeriveContext {
   neighbors: Map<string, Set<string>>;
   nodesById: Map<string, ResourceNode>;
   targetsByRule: Map<string, { targetIds: string[]; absorbedIds: string[] }>;
-  eventBuses: Map<string, string | null>;
+  eventBusNamed: (name: string) => string | null;
   pubsubTopics: Map<string, string>;
   containsParent: Map<string, string>;
   subTopicOf: (subId: string) => string | null;
@@ -44,6 +49,15 @@ export function buildNeighborIndex(edges: ResourceEdge[]): Map<string, Set<strin
     if (!NEIGHBOR_EDGE_TYPES.has(e.type)) continue;
     addTo(index, e.source, e.target);
     addTo(index, e.target, e.source);
+  }
+  return index;
+}
+
+/** The same edges as `buildNeighborIndex`, by source only: what each node itself references. */
+export function buildOutgoingIndex(edges: ResourceEdge[]): Map<string, Set<string>> {
+  const index = new Map<string, Set<string>>();
+  for (const e of edges) {
+    if (NEIGHBOR_EDGE_TYPES.has(e.type)) addTo(index, e.source, e.target);
   }
   return index;
 }
